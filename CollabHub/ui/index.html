@@ -59,7 +59,7 @@ table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:10px;bor
   <div class="mut" style="text-align:center;font-size:12px;margin-top:4px">Demo build with synthetic accounts. Your role comes from the stored account, never from the form.</div>
   <div class="tabs" id="rtabs"><button data-r="student" class="on">Student</button><button data-r="faculty">Faculty</button><button data-r="club">Club</button><button data-r="admin">Admin</button></div>
   <input id="aq" placeholder="Registration No. / Name" style="width:100%">
-  <div id="alist"></div><div id="lerr"></div>
+  <div id="alist"></div><div id="lerr"></div><form id="apw" style="display:none;gap:8px;margin-top:8px"><input id="apwi" type="password" placeholder="Administrator password" autocomplete="current-password" style="flex:1"><button>Sign in</button></form>
 </div></div>
 
 <div id="app">
@@ -115,16 +115,23 @@ async function loadAccounts() {
 $('rtabs').onclick = e => { const b = e.target.closest('button'); if (!b) return; sel = b.dataset.r; [...$('rtabs').children].forEach(x => x.classList.toggle('on', x === b)); $('aq').placeholder = sel === 'student' ? 'Registration No. / Name' : 'Login ID / Name'; loadAccounts(); };
 $('alist').onclick = e => { const r = e.target.closest('.acc'); if (r && r.dataset.id) signIn(r.dataset.id); };
 let t0; $('aq').oninput = () => { clearTimeout(t0); t0 = setTimeout(loadAccounts, 250); };
-async function signIn(id) {
-  HUB.user = {user_id: id};
-  try { const s = await api('/session', {method: 'POST', body: {user_id: id}}); HUB.token = s.token; HUB.user = {user_id: s.user_id, role: s.role, name: s.name}; META = META || await api('/meta'); }
-  catch (e) { HUB.user = null; $('lerr').innerHTML = `<div class="err" style="margin-top:8px">${esc(e.message)}</div>`; return; }
-  sessionStorage.setItem('hub_user', id);
+// administrators need a password; the token is kept for this tab so that a reload stays signed in
+async function signIn(id, password, token) {
+  HUB.user = {user_id: id}; HUB.token = token || null; $('apw').style.display = 'none';
+  try { const s = token ? await api('/me') : await api('/session', {method: 'POST', body: {user_id: id, password}}); HUB.token = token || s.token; HUB.user = {user_id: s.user_id, role: s.role, name: s.name}; META = META || await api('/meta'); }
+  catch (e) {
+    HUB.user = HUB.token = null; sessionStorage.removeItem('hub_token');
+    if (token) return signIn(id);
+    $('lerr').innerHTML = `<div class="err" style="margin-top:8px">${esc(id)}: ${esc(e.message)}</div>`;
+    if (/password/i.test(e.message) && !/not set/i.test(e.message)) { $('apw').style.display = 'flex'; $('apw').onsubmit = ev => { ev.preventDefault(); const p = $('apwi').value; $('apwi').value = ''; signIn(id, p); }; $('apwi').focus(); }
+    return;
+  }
+  sessionStorage.setItem('hub_user', id); sessionStorage.setItem('hub_token', HUB.token);
   $('login').style.display = 'none'; $('app').classList.add('on');
   $('who').textContent = HUB.user.name + ' (' + HUB.user.role + ')';
   buildNav(); refreshBell(); go(location.hash.slice(1) || 'dashboard'); loadExtensions();
 }
-$('out').onclick = () => { sessionStorage.removeItem('hub_user'); location.hash = ''; location.reload(); };
+$('out').onclick = () => { sessionStorage.removeItem('hub_user'); sessionStorage.removeItem('hub_token'); location.hash = ''; location.reload(); };
 $('dm').onclick = () => { document.body.classList.toggle('dark'); localStorage.setItem('hub_dark', document.body.classList.contains('dark') ? '1' : ''); };
 if (localStorage.getItem('hub_dark')) document.body.classList.add('dark');
 
@@ -319,7 +326,7 @@ async function loadExtensions() {
   } catch (e) { console.warn('extensions unavailable', e); }
 }
 loadAccounts();
-const saved = sessionStorage.getItem('hub_user'); if (saved) signIn(saved);
+const saved = sessionStorage.getItem('hub_user'); if (saved) signIn(saved, undefined, sessionStorage.getItem('hub_token'));
 </script>
 </body>
 </html>

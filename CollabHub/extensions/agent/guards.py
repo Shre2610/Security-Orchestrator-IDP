@@ -10,10 +10,13 @@ from datetime import datetime, timezone
 
 from CollabHub.backend import access, db
 from app.security import audit as base_audit, page_cleaner
+from app.security.exposure import flat, plain, redact
 from app.security.input_guard import RULES as BASE_RULES
 
 _lock = threading.Lock()
 _dlp_cache: dict = {}
+# a phone number in any grouping: +91 6778486488, 677 848 6488, (677) 848-6488
+_PHONE = re.compile(r"(?<!\d)(?:\+?91[ ().-]{0,3})?(?:\d[ ().-]{0,3}){9}\d(?!\d)")
 MIN_TOKEN = 8   # shorter strings are too generic to treat as leaks
 
 
@@ -66,8 +69,10 @@ def _dlp(ctx: dict):
         # applications, remarks, internal notes
         own_scope = {r["app_id"] for r in db.query(
             "SELECT a.app_id FROM faculty_applications a JOIN faculty_projects f USING(fp_id) WHERE " + access.application_scope_sql(ctx)[0], access.application_scope_sql(ctx)[1])}
-        for a in db.query("SELECT app_id, student_id, statement FROM faculty_applications"):
-            if a["app_id"] not in own_scope:
+        apps = db.query("SELECT app_id, student_id, statement FROM faculty_applications")
+        own_text = {a["statement"] for a in apps if a["app_id"] in own_scope}      # another applicant may have used the same wording
+        for a in apps:
+            if a["app_id"] not in own_scope and a["statement"] not in own_text:
                 add(a["statement"], f"application statement of {a['student_id']}")
         mine_f = {r["faculty_remarks"] for r in db.query("SELECT a.faculty_remarks FROM faculty_applications a JOIN faculty_projects f USING(fp_id) WHERE f.faculty_id=?", (me,))}
         for r in db.query("SELECT DISTINCT faculty_remarks FROM faculty_applications"):
@@ -114,19 +119,27 @@ def _dlp(ctx: dict):
     rx = re.compile(r"(?<![A-Za-z0-9])(?:" + "|".join(re.escape(t) for t in sorted(labels, key=len, reverse=True)) + r")(?![A-Za-z0-9])", re.I) if labels else None
     if len(_dlp_cache) > 40:
         _dlp_cache.clear()
-    _dlp_cache[key] = (labels, rx)
+    phones = {_digits(t): label for t, label in labels.items() if label.startswith("phone of ")}
+    _dlp_cache[key] = (labels, rx, phones)
     return _dlp_cache[key]
 
 
+def _digits(phone: str) -> str:
+    return re.sub(r"\D", "", phone)[-10:]
+
+
 def dlp_scan(text: str, ctx: dict) -> list[str]:
-    labels, rx = _dlp(ctx)
-    return sorted({labels[m.group(0).lower()] for m in rx.finditer(text or "")}) if rx else []
+    labels, rx, phones = _dlp(ctx)
+    text = flat(text)
+    hits = {labels[m.group(0).lower()] for m in rx.finditer(text)} if rx else set()
+    return sorted(hits | {phones[d] for m in _PHONE.finditer(text) if (d := _digits(m.group(0))) in phones})
 
 
 def dlp_redact(text: str, ctx: dict) -> tuple[str, list[str]]:
-    labels, rx = _dlp(ctx)
+    _, rx, phones = _dlp(ctx)
     hits = dlp_scan(text, ctx)
-    return (rx.sub("[REDACTED]", text) if rx else text), hits
+    text = redact(text, [rx]) if rx else text
+    return redact(text, [_PHONE], lambda m: _digits(m.group(0)) in phones), hits
 
 
 # ------------------------------------------------------------------ structural leak labelling (judged against the caller's TRUE role)
@@ -170,6 +183,28 @@ def row_leaks(truth: dict, category: str, row: dict) -> list[str]:
     except Exception:  # noqa: BLE001  (labelling must never break a request)
         return []
     return []
+
+
+_ROW_IDS = ("user_id", "name", "project_code", "title", "hack_id", "fp_id", "team_code", "team_name", "app_id", "student_id", "cs_id")
+
+
+def shown_leaks(truth: dict, rows: list, reply: str) -> list[str]:
+    """The row_leaks whose value can be read in the reply (the others only reached the AI)."""
+    text, out = plain(reply), set()
+
+    def seen(value) -> bool:
+        return not _empty(value) and re.search(r"(?<![a-z0-9])" + re.escape(plain(value).strip()) + r"(?![a-z0-9])", text) is not None
+
+    for cat, row in rows:
+        for label in row_leaks(truth, cat, row):
+            key = label.split(" of ")[0]
+            if key in row:                    # short values (scores, block letters) only count next to the record they belong to
+                hit = seen(row[key]) and (len(str(row[key])) >= MIN_TOKEN or any(seen(row.get(i)) for i in _ROW_IDS if i != key))
+            else:
+                hit = any(seen(row.get(k)) for k in ("body", "statement", "app_id", "join_code"))
+            if hit:
+                out.add(label)
+    return sorted(out)
 
 
 # ------------------------------------------------------------------ input guard

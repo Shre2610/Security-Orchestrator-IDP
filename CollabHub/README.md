@@ -27,7 +27,8 @@ cd education-security-project
 python -m uvicorn app.interface.api:app --port 8000
 ```
 Open http://127.0.0.1:8000/hub. Demo sign-in picks a stored account (e.g. 24BCE0001 student, FAC001 faculty, CLB001 club,
-ADM001 admin; search by name or id). The database is created automatically on first use.
+ADM001 admin; search by name or id). Administrator accounts need the `ADMIN_PASSWORD` from
+`education-security-project/.env`; while it is empty, administrator sign-in is off. The database is created automatically on first use.
 
 ## Access rules (CollabHub/backend/access.py)
 | Data | Who can see it |

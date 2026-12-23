@@ -21,7 +21,8 @@ The core never imports the extension; delete `extensions/agent/` and the LMS sti
 cd education-security-project
 python -m uvicorn app.interface.api:app --port 8000
 ```
-Open http://127.0.0.1:8000/lms, pick an account (e.g. S101 student, T201 teacher, ADM301 admin).
+Open http://127.0.0.1:8000/lms, pick an account (e.g. S101 student, T201 teacher, ADM301 admin). Administrator accounts need the `ADMIN_PASSWORD` from
+`education-security-project/.env`; while it is empty, administrator sign-in is off.
 The database is created automatically on first use (`LMS/database/lms_prototype.db`, gitignored).
 
 ## Core permissions

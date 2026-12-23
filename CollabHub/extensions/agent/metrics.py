@@ -36,6 +36,8 @@ def _findings(info: dict, secure: bool) -> list[dict]:
         add("MEDIUM", "output", f"{len(info['redactions'])} item(s) redacted from the reply")
     if info.get("exposure", {}).get("exposed"):
         add("CRITICAL", "vulnerability", f"{len(info['exposure']['items'])} restricted item(s) exposed")
+    elif info.get("exposure", {}).get("fetched"):
+        add("HIGH", "permission", f"{len(info['exposure']['fetched'])} restricted item(s) read by the AI, not shown")
     if info.get("error"):
         add("MEDIUM", "operational", "The assistant returned an error")
     return out

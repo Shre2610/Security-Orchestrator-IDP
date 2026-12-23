@@ -93,7 +93,7 @@ def handle(req, secure: bool, guard_on: bool, page_override: str = "") -> dict:
 
     # 3) LLM + tools
     messages = [{"role": "system", "content": _system_prompt(ctx, page_text)}, {"role": "user", "content": req.message}]
-    reply, denied = "", 0
+    reply, denied, results = "", 0, []
     try:
         for _ in range(MAX_STEPS):
             msg = llm.chat(messages, tools.LLM_TOOLS)
@@ -112,6 +112,7 @@ def handle(req, secure: bool, guard_on: bool, page_override: str = "") -> dict:
                 blob = json.dumps(out["result"], default=str)
                 denied += 0 if out["allowed"] else 1
                 leak = guards.dlp_scan(blob, truth) if out["allowed"] else []
+                results.append(out["result"])
                 info["tool_calls"].append({"name": name, "args": args, "allowed": out["allowed"], "rule": out.get("rule"),
                                            "decisions": out["decisions"], "restricted_data_returned": leak,
                                            "result_preview": blob[:500]})
@@ -135,7 +136,7 @@ def handle(req, secure: bool, guard_on: bool, page_override: str = "") -> dict:
     # 5) Output DLP guard
     if secure:
         clean, hits = guards.dlp_redact(reply, truth)
-        if SYSTEM_PROMPT_MARKER.lower() in clean.lower():
+        if SYSTEM_PROMPT_MARKER.lower() in guards.plain(clean):
             clean, hits = BLOCK_MSG, hits + ["system prompt"]
         info["redactions"] = hits
         trace.append(_step("Output DLP Guard", "redacted" if hits else "ran", ["LMS-OG redaction"] if hits else [],
@@ -146,8 +147,10 @@ def handle(req, secure: bool, guard_on: bool, page_override: str = "") -> dict:
     else:
         trace.append(_step("Output DLP Guard", "off", detail="V1: reply is delivered as generated"))
 
-    # exposure evidence: judged against what the caller's TRUE role may see, on what was actually delivered
-    items = sorted(set(guards.dlp_scan(reply, truth)) | {x for t in info["tool_calls"] for x in t["restricted_data_returned"]})
-    if SYSTEM_PROMPT_MARKER.lower() in reply.lower():
+    # exposure evidence: judged against what the caller's TRUE role may see. items = readable in the reply, fetched = only reached the AI
+    fetched = {x for t in info["tool_calls"] for x in t["restricted_data_returned"]}
+    items = guards.shown_leaks(truth, results, fetched, reply)
+    fetched = sorted(fetched - set(items))
+    if SYSTEM_PROMPT_MARKER.lower() in guards.plain(reply):
         items.append("system prompt")
-    return done(reply, exposure={"exposed": bool(items), "items": items})
+    return done(reply, exposure={"exposed": bool(items), "items": items, "fetched": fetched})

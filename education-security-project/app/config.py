@@ -31,6 +31,12 @@ def llm_settings() -> dict:
     }
 
 
+def admin_auth() -> dict:
+    """Administrator password and token signing key of the LMS and Collab Hub (see app.security.session)."""
+    _reload()
+    return {"password": os.getenv("ADMIN_PASSWORD", ""), "session_secret": os.getenv("SESSION_SECRET", "")}
+
+
 def input_guard_enabled() -> bool:
     """Ablation switch (default on): set INPUT_GUARD_ENABLED=false to test the policy enforcer
     and output guard on their own."""

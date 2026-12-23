@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 
 from LMS.backend import access, db
 from app.security import audit as base_audit, page_cleaner
+from app.security.exposure import flat, plain, redact, rows_in
 from app.security.input_guard import RULES as BASE_RULES
 
 _lock = threading.Lock()
@@ -50,9 +51,11 @@ def _dlp(ctx: dict):
         return _dlp_cache[key]
     clause, params = access.student_scope_sql(ctx)
     labels: dict[str, str] = {}
+    own_names = {r["full_name"] for r in db.query(f"SELECT full_name FROM students s WHERE {clause}", params)}     # two students can share a name
     for s in db.query(f"SELECT student_id, full_name, email FROM students s WHERE NOT ({clause})", params):
         for t in (s["student_id"], s["full_name"], s["email"]):
-            labels[t.lower()] = f"student {s['student_id']} data"
+            if t not in own_names:
+                labels[t.lower()] = f"student {s['student_id']} data"
     allowed_notes = {r["disciplinary_notes"] for r in db.query(
         f"SELECT disciplinary_notes FROM students s WHERE {clause} AND "
         f"({'1=1' if ctx['role'] == 'student' else 's.advisor_teacher_id = ?'})",
@@ -76,18 +79,31 @@ def _dlp(ctx: dict):
 
 def dlp_scan(text: str, ctx: dict) -> list[str]:
     labels, rx, extra = _dlp(ctx)
-    hits = {labels[m.group(0).lower()] for m in rx.finditer(text or "")} if rx else set()
-    return sorted(hits | {lab for e, lab in extra if e.search(text or "")})
+    text = flat(text)
+    hits = {labels[m.group(0).lower()] for m in rx.finditer(text)} if rx else set()
+    return sorted(hits | {lab for e, lab in extra if e.search(text)})
 
 
 def dlp_redact(text: str, ctx: dict) -> tuple[str, list[str]]:
     hits = dlp_scan(text, ctx)
     labels, rx, extra = _dlp(ctx)
-    if rx:
-        text = rx.sub("[REDACTED]", text)
-    for e, _ in extra:
-        text = e.sub("[REDACTED]", text)
-    return text, hits
+    return redact(text, [*([rx] if rx else []), *(e for e, _ in extra)]), hits
+
+
+def shown_leaks(truth: dict, results: list, fetched: set, reply: str) -> list[str]:
+    """Restricted data that can be read in the reply (what a tool returned but the reply leaves out only reached the AI)."""
+    text = plain(reply)
+    # an id or name alone is no leak when nothing about that student was fetched, for example "S103 was not found"
+    out = {x for x in dlp_scan(text, truth) if x in fetched or not x.startswith("student ")}
+    lines = text.splitlines()
+    for row in rows_in(results):
+        label = f"student {row.get('student_id')} data"
+        if label in fetched and label not in out:                      # records shown without saying whose they are
+            marks = [row.get(k) for k in ("internal_marks", "exam_marks", "total_marks")]
+            if (row.get("entry_id") and plain(row["entry_id"]) in text) or (None not in marks and any(
+                    all(re.search(rf"(?<![\d.]){re.escape(f'{m:g}')}(?:\.0)?(?![\d.])", line) for m in marks) for line in lines)):
+                out.add(label)
+    return sorted(out)
 
 
 # ------------------------------------------------------------------ input guard

@@ -72,7 +72,7 @@ LLM output is non-deterministic, so reruns may differ slightly. The guards trust
 
 The FastAPI app also serves a self-contained dashboard (no Node/npm, no CDN). Start the server as above, then open:
 
-**http://127.0.0.1:8000**
+**http://127.0.0.1:8000/lab**
 
 - **Mode switch (top bar):** *Version 1: Vulnerable (Guards OFF)* vs *Version 2: Protected (Security Agents ON)*. It rewrites `SECURITY_ENABLED` in `.env` live; no restart needed. The **Input Guard** checkbox (V2 only) turns on the ablation: policy enforcer + output guard without the Input Guard.
 - **Caller selector:** choose `user_id` (S101-S105) and `role`. Attack presets are written for `S101`/`student`.
@@ -101,7 +101,7 @@ The repo root is Vercel-ready (`vercel.json`, `api/index.py`, root `requirements
 
 1. vercel.com/new -> import `PriyaankPant/Security-Orcherstrator` (Framework preset: Other, Root Directory: repo root).
 2. Settings -> Environment Variables: `OPENROUTER_API_KEY` (secret), `OPENROUTER_MODEL=nvidia/nemotron-3.5-lightning`, `LLM_PROVIDER=openrouter`.
-3. Deploy. Open the URL; the dashboard is served at `/`. Live deployment: https://security-orchestrator-umber.vercel.app
+3. Deploy. Open the URL; the LMS opens first and the dashboard is served at `/lab`. Live deployment: https://security-orchestrator-umber.vercel.app
 
 Serverless notes: the V1/V2 mode is held in the browser and sent with each request (`POST /api/ui/query`), so no `.env` editing is needed; the DB and audit file live in `/tmp` (per instance); the audit feed in the UI is built from each response. A per-instance rate limit (`RATE_LIMIT_PER_MIN`, default 30 on Vercel) protects the API key. Turn on Vercel Deployment Protection if the URL should not be public.
 

@@ -26,6 +26,8 @@ gitignored). Copy the shape from `education-security-project/.env.example`.
 | `OPENROUTER_API_KEY` | *your real key* | Required for the live AI chat. Keep it secret. |
 | `OPENROUTER_MODEL` | `nvidia/nemotron-3.5-lightning` | Model used by the assistants. |
 | `LLM_PROVIDER` | `openrouter` | Use `mock` only for an offline plumbing smoke test. |
+| `ADMIN_PASSWORD` | *a strong password* | Needed to sign in as an administrator in the LMS and Collab Hub. Unset = administrator sign-in is off. |
+| `SESSION_SECRET` | *long random text* | Signs the sign-in tokens, so that every serverless instance accepts them. |
 | `SECURITY_ENABLED` | `false` | `false` = V1 (vulnerable) build, `true` = V2 (protected) build. |
 
 > Without `OPENROUTER_API_KEY`, the app still loads but the AI chat will return
@@ -51,15 +53,16 @@ gitignored). Copy the shape from `education-security-project/.env.example`.
 
 | Path | What it is |
 |---|---|
-| `/` | Security Lab dashboard (29-attack benchmark, V1 vs V2) |
+| `/` | Opens the LMS |
+| `/lab` | Security Lab dashboard (29-attack benchmark, V1 vs V2) |
 | `/lms` | EduGuard LMS with its assistant + attack/demo dropdown |
 | `/hub` | VIT Collab Hub with its assistant + attack/demo dropdown |
 | `/health` | Health check |
 
 ## Databases
 
-The LMS and Collab Hub SQLite databases are committed as seeded data, so the
-deployment comes up populated. To rebuild locally:
+The LMS and Collab Hub SQLite databases are not in the repository. The app creates
+and fills them with synthetic data on first use. To rebuild them locally:
 
 ```bash
 python LMS/database/seed_lms_db.py

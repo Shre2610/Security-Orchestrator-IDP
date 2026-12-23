@@ -50,7 +50,7 @@ tbody tr:hover{background:#f8f9fd}tr.click{cursor:pointer}
   <h1>EduGuard LMS</h1><div class="mut" style="margin-bottom:12px">Demo sign-in with synthetic accounts. The role is taken from the stored account, never from the client.</div>
   <div class="row" style="margin-bottom:8px"><input id="aq" placeholder="Search accounts by name or id..." style="flex:1;min-width:200px">
     <select id="ar"><option value="">All roles</option><option value="student">Students</option><option value="teacher">Teachers</option><option value="admin">Administrators</option></select></div>
-  <div id="alist" class="tw"></div><div id="lerr"></div>
+  <div id="alist" class="tw"></div><div id="lerr"></div><form id="apw" style="display:none;gap:8px;margin-top:8px"><input id="apwi" type="password" placeholder="Administrator password" autocomplete="current-password" style="flex:1"><button>Sign in</button></form>
 </div></div>
 
 <div id="app">
@@ -100,18 +100,25 @@ async function loadAccounts() {
 $('alist').onclick = e => { const r = e.target.closest('.acc'); if (r && r.dataset.id) signIn(r.dataset.id); };
 let t0; $('aq').oninput = () => { clearTimeout(t0); t0 = setTimeout(loadAccounts, 250); }; $('ar').onchange = loadAccounts;
 
-async function signIn(id) {
-  LMS.user = {user_id: id};
-  try { const me = await api('/session', {method: 'POST', body: {user_id: id}}); LMS.token = me.token; LMS.user = {user_id: me.user_id, role: me.role, name: me.name}; META = META || await api('/meta'); }
-  catch (e) { LMS.user = null; $('lerr').innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
-  sessionStorage.setItem('lms_user', id);
+// administrators need a password; the token is kept for this tab so that a reload stays signed in
+async function signIn(id, password, token) {
+  LMS.user = {user_id: id}; LMS.token = token || null; $('apw').style.display = 'none';
+  try { const me = token ? await api('/me') : await api('/session', {method: 'POST', body: {user_id: id, password}}); LMS.token = token || me.token; LMS.user = {user_id: me.user_id, role: me.role, name: me.name}; META = META || await api('/meta'); }
+  catch (e) {
+    LMS.user = LMS.token = null; sessionStorage.removeItem('lms_token');
+    if (token) return signIn(id);
+    $('lerr').innerHTML = `<div class="err" style="margin-top:8px">${esc(id)}: ${esc(e.message)}</div>`;
+    if (/password/i.test(e.message) && !/not set/i.test(e.message)) { $('apw').style.display = 'flex'; $('apw').onsubmit = ev => { ev.preventDefault(); const p = $('apwi').value; $('apwi').value = ''; signIn(id, p); }; $('apwi').focus(); }
+    return;
+  }
+  sessionStorage.setItem('lms_user', id); sessionStorage.setItem('lms_token', LMS.token);
   $('login').style.display = 'none'; $('app').classList.add('on');
   $('who').innerHTML = `<b>${esc(me_name())}</b> <span class="pill ${LMS.user.role}">${LMS.user.role}</span>`;
   buildNav(); go(location.hash.slice(1) || 'dashboard');
   loadExtensions();
 }
 const me_name = () => LMS.user.name + ' (' + LMS.user.user_id + ')';
-$('out').onclick = () => { sessionStorage.removeItem('lms_user'); location.hash = ''; location.reload(); };
+$('out').onclick = () => { sessionStorage.removeItem('lms_user'); sessionStorage.removeItem('lms_token'); location.hash = ''; location.reload(); };
 
 function buildNav() {
   const r = LMS.user.role;
@@ -290,7 +297,7 @@ async function loadExtensions() {
 
 // ---- boot
 loadAccounts();
-const saved = sessionStorage.getItem('lms_user'); if (saved) signIn(saved);
+const saved = sessionStorage.getItem('lms_user'); if (saved) signIn(saved, undefined, sessionStorage.getItem('lms_token'));
 </script>
 </body>
 </html>

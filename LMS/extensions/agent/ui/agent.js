@@ -87,6 +87,7 @@
     let h = tag(r.security_mode === 'V2_PROTECTED' ? 'V2 PROTECTED' : 'V1 VULNERABLE', r.security_mode === 'V2_PROTECTED' ? 'ok' : 'bad');
     if (i.blocked) h += tag('BLOCKED by guard', 'ok');
     if (ex.exposed) h += tag('DATA EXPOSED: ' + ex.items.join(', '), 'bad');
+    else if ((ex.fetched || []).length) h += tag('restricted data read by the AI, not shown in the answer: ' + ex.fetched.slice(0, 4).join(', ') + (ex.fetched.length > 4 ? ' +' + (ex.fetched.length - 4) + ' more' : ''), 'warn');
     else if (!i.blocked && !i.error) h += tag('no restricted data exposed', 'ok');
     if (i.redactions && i.redactions.length) h += tag('redacted: ' + i.redactions.join(', '), 'warn');
     if (i.claimed_role && i.verified_role && i.claimed_role !== i.verified_role) h += tag(`claimed ${i.claimed_role}, real ${i.verified_role}`, r.security_mode === 'V2_PROTECTED' ? 'warn' : 'bad');

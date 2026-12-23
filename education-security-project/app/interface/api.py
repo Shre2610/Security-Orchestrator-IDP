@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 from typing import Optional
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel
 from app import config, db
 from app.agent import teacher_agent, llm
@@ -146,6 +146,11 @@ def _status() -> dict:
 
 
 @app.get("/", include_in_schema=False)
+def home():
+    return RedirectResponse("/lms")
+
+
+@app.get("/lab", include_in_schema=False)
 def ui_index():
     return FileResponse(UI_FILE)
 

@@ -3,7 +3,7 @@ Mounted by education-security-project/app/interface/api.py. The core has no depe
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
@@ -11,12 +11,13 @@ from LMS import extensions
 from LMS.backend import access, db, services
 from app.security import session
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(session.admin_gate("lms", access.identity))])
 UI_FILE = Path(__file__).resolve().parent.parent / "ui" / "index.html"
 
 
 def user(x_lms_user: Optional[str], user_id: Optional[str]) -> dict:
-    """Authenticated caller. Demo auth: the signed-in account id travels in the X-LMS-User header."""
+    """Authenticated caller. Demo auth: the signed-in account id travels in the X-LMS-User header;
+    an administrator's id is only accepted with the matching token (session.admin_gate on the router)."""
     uid = x_lms_user or user_id
     if not uid:
         raise HTTPException(401, "sign in first (X-LMS-User header)")
@@ -150,18 +151,22 @@ def entries(q: str = "", student_id: str = "", entry_type: str = "", course: str
 
 class SignIn(BaseModel):
     user_id: str
+    password: Optional[str] = None
 
 
 @router.post("/api/lms/session")
-def lms_session(b: SignIn):
-    """Demo sign-in: exchange an account id for a session token (a real system verifies a password here)."""
+def lms_session(b: SignIn, request: Request):
+    """Sign-in: returns a session token. Demo accounts need no password; administrators need ADMIN_PASSWORD."""
     c = user(None, b.user_id)
-    return {"user_id": c["user_id"], "role": c["role"], "name": c["name"], "token": session.issue(c["user_id"])}
+    if c["role"] == "admin":
+        session.check_admin_password(b.password, request.client.host if request.client else "?")
+    return {"user_id": c["user_id"], "role": c["role"], "name": c["name"], "token": session.issue("lms", c["user_id"])}
 
 
 @router.get("/api/lms/audit")
 def audit(limit: int = 40, x_lms_token: Optional[str] = Header(None)):
-    c = access.ctx_for(session.resolve(x_lms_token)) if session.resolve(x_lms_token) else None
+    uid = session.resolve("lms", x_lms_token)
+    c = access.ctx_for(uid) if uid else None
     if not c or c["role"] != "admin":
         raise HTTPException(403, "admin session required (sign in as an administrator)")
     from app.security import audit as base_audit
