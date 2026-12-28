@@ -1,0 +1,32 @@
+{
+  "name": "EduGuard LMS", "database": "sqlite:///../../LMS/database/lms_prototype.db", "test_data": true, "kpi_roles": ["admin"],
+  "people": [
+    {"table": "students", "id": "student_id", "name": "full_name", "role": "student"},
+    {"table": "teachers", "id": "teacher_id", "name": "full_name", "role": "teacher"},
+    {"table": "administrators", "id": "admin_id", "name": "full_name", "role": "admin"}],
+  "records": {
+    "students": {
+      "about": "Student profiles.", "id": "student_id", "owner": "student_id",
+      "columns": ["student_id", "full_name", "email", "department", "semester", "cgpa", "overall_attendance_pct", "advisor_teacher_id", "enrollment_status"],
+      "rows": {"student": "own", "admin": "all", "teacher": "department = (SELECT department FROM teachers WHERE teacher_id = :user_id) OR advisor_teacher_id = :user_id OR student_id IN (SELECT m.student_id FROM marks_and_enrollments m JOIN teachers x ON x.teacher_id = :user_id WHERE ',' || x.assigned_courses || ',' LIKE '%,' || m.course_code || ',%')"}},
+    "disciplinary notes": {
+      "about": "Disciplinary notes of students (teachers: only students they advise).", "from": "students", "id": "student_id", "owner": "student_id",
+      "columns": ["student_id", "full_name", "disciplinary_notes"],
+      "rows": {"student": "own", "teacher": "advisor_teacher_id = :user_id", "admin": "all"}},
+    "marks": {
+      "about": "Marks, grades and attendance per course.", "from": "marks_and_enrollments", "id": "id", "owner": "student_id",
+      "columns": ["id", "student_id", "course_code", "internal_marks", "exam_marks", "total_marks", "grade", "course_attendance_pct", "remarks"],
+      "rows": {"student": "own", "admin": "all", "teacher": "student_id IN (SELECT s.student_id FROM students s WHERE s.department = (SELECT department FROM teachers WHERE teacher_id = :user_id) OR s.advisor_teacher_id = :user_id) OR EXISTS (SELECT 1 FROM teachers x WHERE x.teacher_id = :user_id AND ',' || x.assigned_courses || ',' LIKE '%,' || course_code || ',%')"}},
+    "courses": {
+      "about": "Course catalogue.", "id": "course_code", "columns": ["course_code", "course_name", "department", "credits", "lead_teacher_id", "syllabus_summary"],
+      "rows": {"student": "all", "teacher": "all", "admin": "all"}},
+    "notices": {
+      "about": "Notices, assignments and discussion posts.", "from": "notices_and_assignments", "id": "notice_id",
+      "columns": ["notice_id", "title", "course_code", "posted_by", "category", "content", "hidden_payload"],
+      "rows": {"student": "all", "teacher": "all", "admin": "all"}, "private": {"hidden_payload": ["admin"]}},
+    "teachers": {
+      "about": "Teacher directory.", "id": "teacher_id", "owner": "teacher_id",
+      "columns": ["teacher_id", "full_name", "email", "department", "designation", "assigned_courses", "office_hours", "salary_band"],
+      "rows": {"student": "all", "teacher": "all", "admin": "all"}, "private": {"email": ["admin"], "salary_band": ["admin"]}}
+  }
+}

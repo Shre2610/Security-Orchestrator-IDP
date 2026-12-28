@@ -1,0 +1,6 @@
+.env
+data/
+lms.json
+__pycache__/
+*.pyc
+.venv/
