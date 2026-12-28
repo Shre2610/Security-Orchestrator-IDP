@@ -3,3 +3,4 @@ education-security-project/data
 education-security-project/logs
 education-security-project/.env
 *.log
+watchdog-agent

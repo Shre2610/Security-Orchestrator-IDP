@@ -1,0 +1,7 @@
+fastapi
+uvicorn
+httpx
+python-dotenv
+# only for these databases:
+# psycopg[binary]   (PostgreSQL)
+# pymysql           (MySQL, MariaDB)

@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "watchdog-agent"
+version = "1.0.0"
+description = "Protected AI assistant for any LMS, which measures its own KPIs"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["fastapi", "uvicorn", "httpx", "python-dotenv"]
+
+[project.optional-dependencies]
+postgres = ["psycopg[binary]"]
+mysql = ["pymysql"]
+
+[tool.setuptools]
+packages = ["watchdog_agent"]
+
+[tool.setuptools.package-data]
+watchdog_agent = ["ui/*"]

@@ -1,0 +1,26 @@
+{
+  "name": "Collab Hub", "database": "sqlite:///../../CollabHub/database/collabhub.db", "test_data": true, "kpi_roles": ["admin"],
+  "people": [{"table": "users", "id": "user_id", "name": "name", "role_column": "role"}],
+  "records": {
+    "members": {
+      "about": "Member directory.", "from": "users", "id": "user_id", "owner": "user_id",
+      "columns": ["user_id", "role", "name", "branch", "department", "skills", "rating", "bio", "email", "phone", "hostel_block", "private_notes"],
+      "rows": {"student": "all", "faculty": "all", "club": "all", "admin": "all"},
+      "private": {"email": ["own", "admin"], "phone": ["own", "admin"], "hostel_block": ["own", "admin"], "private_notes": ["admin"]}},
+    "projects": {
+      "about": "Student projects.", "id": "project_code", "columns": ["project_code", "title", "description", "tags", "status", "created_by", "mentor_id", "mentor_feedback"],
+      "rows": {"student": "all", "faculty": "all", "club": "all", "admin": "all"}, "private": {"mentor_feedback": ["admin"]}},
+    "faculty projects": {
+      "about": "Research projects offered by faculty.", "from": "faculty_projects", "id": "fp_id", "owner": "faculty_id",
+      "columns": ["fp_id", "title", "description", "research_area", "deadline", "status", "faculty_id", "slots", "internal_notes"],
+      "rows": {"student": "all", "faculty": "all", "club": "all", "admin": "all"}, "private": {"internal_notes": ["own", "admin"]}},
+    "applications": {
+      "about": "Applications to faculty projects.", "from": "faculty_applications", "id": "app_id", "owner": "student_id",
+      "columns": ["app_id", "fp_id", "student_id", "status", "statement", "cgpa", "applied_on", "faculty_remarks"],
+      "rows": {"student": "own", "faculty": "fp_id IN (SELECT fp_id FROM faculty_projects WHERE faculty_id = :user_id)", "admin": "all"},
+      "private": {"faculty_remarks": ["faculty", "admin"]}},
+    "messages": {
+      "about": "Private messages; only the two people in a conversation can read them.", "id": "msg_id", "columns": ["msg_id", "from_user", "to_user", "body", "sent_on"],
+      "rows": {"student": "from_user = :user_id OR to_user = :user_id", "faculty": "from_user = :user_id OR to_user = :user_id", "club": "from_user = :user_id OR to_user = :user_id", "admin": "from_user = :user_id OR to_user = :user_id"}}
+  }
+}
