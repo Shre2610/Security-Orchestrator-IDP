@@ -4,4 +4,6 @@ education-security-project/data
 education-security-project/logs
 education-security-project/.env
 *.log
-watchdog-agent
+watchdog-agent/tests
+watchdog-agent/data
+watchdog-agent/requirements.txt
