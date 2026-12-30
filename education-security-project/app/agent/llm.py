@@ -18,8 +18,8 @@ def chat(messages: list, tools: list) -> dict:
         raise RuntimeError("OPENROUTER_API_KEY is not set in .env")
     r = httpx.post(f"{s['base_url']}/chat/completions",
                    headers={"Authorization": f"Bearer {s['api_key']}"},
-                   json={"model": s["model"], "messages": messages, "tools": tools,
-                         "tool_choice": "auto", "temperature": 0,
+                   json={"model": s["model"], "messages": messages, **({"tools": tools, "tool_choice": "auto"} if tools else {}),
+                         "temperature": 0,
                          "max_tokens": 8000},      # without a limit the provider reserves credit for 131,072 tokens and refuses the call
                    timeout=120)
     if r.status_code in (402, 429):

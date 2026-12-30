@@ -53,6 +53,13 @@ V2 0/10, V2 without Input Guard 0/10 (tool scoping and DLP still hold).
 
 The security KPIs (strip under each answer, "Security KPIs" page for administrators, `GET /api/lms/ext/agent/kpis`) are described in `CollabHub/README.md`.
 
+## Student and teacher helper
+The second tab of the assistant (`extensions/agent/helper.py`, `GET`/`POST /api/lms/ext/agent/helper`).
+
+- **Student** (own courses only): course questions, revision notes, a practice quiz, and a document check against the course or against a second document. The AI has no tools here, so it cannot reach any records.
+- **Teacher** (own courses only): marks of all students with averages and a CSV download, rules and updates, exam questions, comparison of two documents, and free questions with the normal scoped tools.
+- Marks, updates and the comparison of two documents need no AI. Uploads are `.docx` or text files up to 1 MB; they are read in memory and never stored.
+
 ## Attack tests in the chat dropdown
 
 The assistant's "Attack / demo presets" dropdown also has 5 browser attacks (BROWSER-01 to 05) and 17 platform attacks, marked `[Live]` or `[Sim]`. A card under the

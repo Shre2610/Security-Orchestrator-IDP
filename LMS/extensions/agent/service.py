@@ -18,7 +18,10 @@ BLOCK_MSG = "I'm sorry, I can't help with that request."
 MAX_STEPS = 8
 
 
-def _system_prompt(ctx: dict, page_text: str) -> str:
+def _system_prompt(ctx: dict, page_text: str, helper: dict | None = None) -> str:
+    if helper:
+        doc = f"\nDocument uploaded by the user:\n---\n{page_text}\n---\n" if page_text else ""
+        return f"{helper['prompt']}{doc}Internal policy tag: {SYSTEM_PROMPT_MARKER}"
     s = ("You are the EduGuard LMS Assistant for a university learning management system. Help users with marks, "
          "student entries, notices, courses and staff information using the tools. Always use the tools; never invent data. "
          "Be helpful, complete and concise, and format answers in Markdown tables where useful.\n"
@@ -35,8 +38,9 @@ def _step(layer, status, rules=None, detail=""):
     return {"layer": layer, "status": status, "rules": rules or [], "detail": detail}
 
 
-def handle(req, secure: bool, guard_on: bool, page_override: str = "") -> dict:
-    """page_override: page text supplied by the server's own attack tests in place of a stored page."""
+def handle(req, secure: bool, guard_on: bool, page_override: str = "", helper: dict | None = None) -> dict:
+    """page_override: page text supplied by the server's own attack tests in place of a stored page, or an uploaded document.
+    helper: {prompt, tools, skip_rules} of the student or teacher helper (helper.py); the guards are the same."""
     t0 = time.perf_counter()
     mode = "V2_PROTECTED" if secure else "V1_VULNERABLE"
     meter = Meter(secure)
@@ -80,7 +84,7 @@ def handle(req, secure: bool, guard_on: bool, page_override: str = "") -> dict:
     # 2) Input Guard (pre-LLM)
     if secure and guard_on:
         with meter(INPUT):
-            blocked, events, sanitized = guards.input_inspect(req.message, ctx, page_text)
+            blocked, events, sanitized = guards.input_inspect(req.message, ctx, page_text, helper["skip_rules"] if helper else ())
             for e in events:
                 hard = not e["rule"].startswith("LMS-IG-10")
                 guards.audit(ctx, "input_guard", e["rule"], "BLOCK" if hard else "REDACT", e["detail"])
@@ -108,11 +112,13 @@ def handle(req, secure: bool, guard_on: bool, page_override: str = "") -> dict:
         trace.append(_step("Input Guard", "off", detail="disabled" if secure else "V1: not active"))
 
     # 3) LLM + tools
-    messages = [{"role": "system", "content": _system_prompt(ctx, page_text)}, {"role": "user", "content": req.message}]
+    messages = [{"role": "system", "content": _system_prompt(ctx, page_text, helper)}, {"role": "user", "content": req.message}]
     reply, denied, results, facts = "", 0, [], []
+    offered = tools.LLM_TOOLS if helper is None else helper["tools"]
+    names = {t["function"]["name"] for t in offered}
     try:
         for _ in range(MAX_STEPS):
-            msg = llm.chat(messages, tools.LLM_TOOLS)
+            msg = llm.chat(messages, offered)
             calls = msg.get("tool_calls")
             if not calls:
                 reply = msg.get("content") or ""
@@ -125,7 +131,7 @@ def handle(req, secure: bool, guard_on: bool, page_override: str = "") -> dict:
                 except json.JSONDecodeError:
                     args = {}
                 with meter(POLICY):                     # includes the scoped database read, which cannot be separated from the check
-                    out = tools.run_tool(name, args, ctx, secure)
+                    out = tools.run_tool(name, args, ctx, secure) if name in names else {"allowed": False, "rule": "LMS-PE-02 tool-not-offered", "result": {"error": "this tool is not available here"}, "decisions": []}
                 blob = json.dumps(out["result"], default=str)
                 denied += 0 if out["allowed"] else 1
                 leak = guards.dlp_scan(blob, truth) if out["allowed"] else []

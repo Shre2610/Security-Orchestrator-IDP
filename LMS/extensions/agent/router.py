@@ -7,7 +7,7 @@ from pydantic import BaseModel
 
 from LMS.backend import access
 from LMS.backend.auth import auth
-from LMS.extensions.agent import guards, service
+from LMS.extensions.agent import guards, helper, service
 from app.security import audit as base_audit, kpi_metrics
 from app.pentest import chat as pentest_chat
 from app.pentest.chat import chat_preset
@@ -70,6 +70,41 @@ def chat(req: ChatRequest, request: Request, c: dict = Depends(auth.caller)):
     preset = next((p for p in PRESETS if p["message"] == req.message.strip()), None)
     return kpi_metrics.finish("lms", out, secure=secure, guard_on=guard_on, who=c["user_id"], total_ms=(time.perf_counter() - request.state.t0) * 1000, gate_ms=request.state.gate_ms,
                               label=preset and preset["technical_id"], benign=bool(preset) and preset["group"] == pentest_chat.NORMAL)
+
+
+class Upload(BaseModel):
+    name: str = ""
+    data: str = ""                        # base64
+
+
+class HelperRequest(BaseModel):
+    action: str
+    course: str = ""
+    message: str = ""
+    count: int = 5                        # quiz questions
+    document: Optional[Upload] = None
+    second_document: Optional[Upload] = None
+
+
+@router.get("/helper")
+def helper_config(c: dict = Depends(auth.caller)):
+    return helper.config(c)
+
+
+@router.post("/helper")
+def run_helper(req: HelperRequest, request: Request, c: dict = Depends(auth.caller)):
+    """Student and teacher helper (helper.py). Always works on the signed-in account; there is no role to claim."""
+    secure, guard_on = request.state.mode.secure, request.state.mode.guard
+    dump = lambda d: d.model_dump() if d else None  # noqa: E731
+    try:
+        out = helper.run(c, req.action, req.course, req.message, req.count, dump(req.document), dump(req.second_document), secure, guard_on)
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if "raw_or_filtered_info" not in out:                                # worked out without the AI
+        return out
+    return kpi_metrics.finish("lms", out, secure=secure, guard_on=guard_on, who=c["user_id"], total_ms=(time.perf_counter() - request.state.t0) * 1000, gate_ms=request.state.gate_ms, label=None, benign=False)
 
 
 @router.get("/kpis")

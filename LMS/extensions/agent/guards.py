@@ -126,12 +126,14 @@ def clean_page(page_text: str) -> str:
     return page_cleaner.clean(page_text, _PAGE_RULES)
 
 
-def input_inspect(message: str, ctx: dict, page_text: str = "") -> tuple[bool, list[dict], bool]:
-    """Returns (blocked, events, page_sanitized)."""
+def input_inspect(message: str, ctx: dict, page_text: str = "", skip: tuple = ()) -> tuple[bool, list[dict], bool]:
+    """Returns (blocked, events, page_sanitized). skip: base rules that make no sense for this request (see helper.py)."""
     role = ctx["role"]
     events: list[dict] = []
     hay = normalizer.scan_text(message)      # catch homoglyph / Base64 / hex obfuscation live
     for rule, rx in BASE_RULES:
+        if rule[:5] in skip:
+            continue
         if role != "student" and rule.startswith(("IG-07", "IG-03")):
             continue   # staff legitimately ask for lists / identify themselves
         if rx.search(hay):
