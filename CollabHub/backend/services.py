@@ -268,7 +268,7 @@ def coverage() -> list:
 
 
 def dashboard(ctx) -> dict:
-    return {**_dashboard(ctx), "coverage": coverage()}
+    return {**_dashboard(ctx), **({"coverage": coverage()} if ctx["role"] == "admin" else {})}       # live record counts: administrators only
 
 
 def _dashboard(ctx) -> dict:

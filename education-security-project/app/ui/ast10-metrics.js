@@ -27,6 +27,17 @@
   .sk-t{display:flex;flex-direction:column}.sk-t .chip{align-self:flex-start;margin-top:auto}.sk-t small{padding-bottom:8px}.sk-tw{overflow-wrap:break-word}.sk-tw .chip{white-space:nowrap}.sk-t small{display:block;color:var(--mt);margin-top:4px}
   .sk-box{padding:14px;background:var(--card,#fff);border:1px solid var(--ln);border-radius:10px;margin-bottom:14px}.sk-box h3{margin:0 0 4px}
   .sk-lay{display:grid;grid-template-columns:minmax(110px,210px) 1fr 40px;gap:8px 10px;align-items:center;margin-top:10px}.sk-lay i{display:block;height:16px;border-radius:0 4px 4px 0;background:var(--pri,#0d6efd)}.sk-lay span:nth-child(3n){text-align:right;font-variant-numeric:tabular-nums}
+  .sk{--g-allowed:#257de0;--g-stopped:#00b894;--g-through:#dc3c3d;--g-none:#98a2b8}body.dark .sk{--g-allowed:#338ced;--g-stopped:#00a888;--g-through:#eb6263;--g-none:#7b86a3}
+  .sk-graphs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:14px;margin-bottom:14px}.sk-graphs .sk-box{margin:0}.sk-graphs .wide{grid-column:1/-1}
+  .sk-key{display:flex;flex-wrap:wrap;gap:4px 14px;margin:8px 0;font-size:12px}.sk-key i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px}
+  .g-allowed{background:var(--g-allowed)}.g-stopped{background:var(--g-stopped)}.g-through{background:var(--g-through)}.g-none{background:var(--g-none)}
+  .sk-plot{position:relative;height:170px;margin:10px 0 0 34px;border-bottom:1px solid var(--ln)}.sk-plot .y{position:absolute;left:0;right:0;border-top:1px solid var(--ln)}.sk-plot .y span{position:absolute;right:100%;top:-8px;margin-right:6px;font-size:11px;line-height:16px;white-space:nowrap;overflow-wrap:normal;color:var(--mt);font-variant-numeric:tabular-nums}
+  .sk-cols{position:absolute;inset:0;display:flex}.sk-col{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:2px}.sk-col i{display:block;width:70%;max-width:24px;min-height:2px}.sk-col i:first-child{border-radius:4px 4px 0 0}
+  .sk-x{display:flex;margin:4px 0 0 34px;font-size:11px;color:var(--mt)}.sk-x span{flex:1;text-align:center;white-space:nowrap;overflow-wrap:normal}
+  .sk-hb{display:grid;grid-template-columns:minmax(90px,150px) 1fr 34px;gap:9px 10px;align-items:center;margin-top:10px;font-size:13px}.sk-hb .t{display:flex;gap:2px;height:18px}.sk-hb .t i{display:block;height:100%;min-width:3px}.sk-hb .t i:last-child{border-radius:0 4px 4px 0}.sk-hb>span:nth-child(3n){text-align:right;font-variant-numeric:tabular-nums}
+  .sk [data-tip]:hover,.sk [data-tip]:focus-visible{background-color:color-mix(in srgb,var(--ln) 45%,transparent);outline:none}
+  #sk-tip{position:fixed;z-index:60;pointer-events:none;background:#1c2333;color:#fff;font-size:12px;line-height:1.5;padding:6px 9px;border-radius:6px;white-space:pre-line;max-width:240px}#sk-tip[hidden]{display:none}
+  .sk details summary{cursor:pointer;font-size:12px;color:var(--mt);margin-top:8px}
   .sk-tw{overflow-x:auto}.sk-tw table{width:100%;border-collapse:collapse}.sk-tw th,.sk-tw td{padding:7px 9px;text-align:left;border-bottom:1px solid var(--ln);vertical-align:top}.sk-tw th{font-size:12px;color:var(--mt);text-transform:none}
   .sk-tw .n{text-align:right;font-variant-numeric:tabular-nums}`;
   const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
@@ -84,28 +95,65 @@
   const mixed = (sim, all) => !all ? '' : !sim ? chip('LIVE', 'ok') : sim === all ? chip('SIMULATED', 'info', true) : chip('LIVE + SIMULATED', 'info', true);
   const value = o => o.value == null ? 'Not measured' : o.unit === 'ms' ? ms(o.value) : o.value + o.unit;
   const pass = p => p == null ? '-' : p ? chip('✓ Pass', 'ok') : chip('✗ Fail', 'critical');
-  const benchRows = b => Object.entries(b.modes).map(([m, x]) => [MODE[m], `${x.prompts[0]} of ${x.prompts[1]}`, `${x.platform[0]} of ${x.platform[1]}`, `${x.exposed} of ${x.attempted}`, x.asr + '%']);
+  // ---------- graphs. Colours follow the outcome everywhere: allowed, stopped, got through, no effect
+  const OUT = {allowed: 'Allowed', stopped: 'Stopped by a guard', through: 'Got through', none: 'No effect'};
+  const key = names => `<div class="sk-key">${names.map(n => `<span><i class="g-${n}"></i>${OUT[n]}</span>`).join('')}</div>`;
+  const hours = at => { const t = new Date(at * 1000); t.setMinutes(0, 0, 0); return t; }, days = at => { const t = new Date(at * 1000); t.setHours(0, 0, 0, 0); return t; };
+  function buckets(activity) {           // one bar per hour for the last day of activity, otherwise one per day (newest 30)
+    if (!activity.length) return [];
+    const last = activity[activity.length - 1][0], hourly = last - activity[0][0] < 24 * 3600, start = hourly ? hours : days, out = [];
+    const next = t => { const n = new Date(t); hourly ? n.setHours(n.getHours() + 1) : n.setDate(n.getDate() + 1); return n; };
+    for (let t = start(activity[0][0]); t <= start(last); t = next(t)) out.push({t: +t, allowed: 0, stopped: 0, through: 0});
+    const at = new Map(out.map(b => [b.t, b]));
+    activity.forEach(([a, o]) => { const b = at.get(+start(a)); if (b) b[o]++; });
+    out.forEach(b => { const t = new Date(b.t); b.label = hourly ? t.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) : t.toLocaleDateString([], {day: 'numeric', month: 'short'}); b.total = b.allowed + b.stopped + b.through; });
+    return out.slice(-30);
+  }
+  const niceMax = n => { if (n <= 4) return 4; const p = 10 ** Math.floor(Math.log10(n)); return [1, 2, 4, 5, 10].map(x => x * p).find(x => x >= n && x % 2 === 0) || 10 * p; };
+  const tipOf = (title, parts) => esc(title + '\n' + parts.map(([n, v]) => `${OUT[n]}: ${v}`).join('\n'));
+  function timeGraph(activity) {
+    const b = buckets(activity), names = ['through', 'stopped', 'allowed'], top = niceMax(Math.max(0, ...b.map(x => x.total))), step = Math.ceil(b.length / 8);
+    if (!b.length) return '<p class="m">Nothing yet. Ask the assistant something or run the attack check.</p>';
+    return key(['allowed', 'stopped', 'through']) + `<div class="sk-plot">${[1, .5, 0].map(f => `<div class="y" style="bottom:${100 * f}%${f ? '' : ';border:0'}"><span>${(top * f).toLocaleString()}</span></div>`).join('')}
+      <div class="sk-cols">${b.map(x => `<div class="sk-col" tabindex="0" data-tip="${tipOf(x.label, names.map(n => [n, x[n]]).reverse())}">${names.filter(n => x[n]).map(n => `<i class="g-${n}" style="height:${100 * x[n] / top}%"></i>`).join('')}</div>`).join('')}</div></div>
+      <div class="sk-x">${b.map((x, i) => `<span>${i % step ? '' : esc(x.label)}</span>`).join('')}</div>
+      <details><summary>Show as a table</summary>${table([['Time'], ['Allowed', 1], ['Stopped', 1], ['Got through', 1]], b.filter(x => x.total).map(x => [esc(x.label), x.allowed, x.stopped, x.through]))}</details>`;
+  }
+  function barGraph(rows) {              // rows: [label, {stopped, through, none}]
+    const names = ['stopped', 'through', 'none'], sum = x => names.reduce((a, n) => a + x[n], 0), top = Math.max(1, ...rows.map(r => sum(r[1])));
+    if (!rows.some(r => sum(r[1]))) return '<p class="m">No attacks recorded yet.</p>';
+    return key(names) + `<div class="sk-hb">${rows.map(([label, x]) => `<span>${esc(label)}</span><span class="t" tabindex="0" data-tip="${tipOf(label, names.map(n => [n, x[n]]))}">${names.filter(n => x[n]).map(n => `<i class="g-${n}" style="width:${100 * x[n] / top}%"></i>`).join('')}</span><span>${sum(x)}</span>`).join('')}</div>`;
+  }
+  const split = x => ({stopped: x.blocked, through: x.exposed, none: x.attempted - x.blocked - x.exposed});
+  const graphs = d => `<div class="sk-graphs">
+    <div class="sk-box wide"><h3>Requests over time</h3><span class="m">Every recorded request in all three modes, by what happened to it.</span>${timeGraph(d.activity)}</div>
+    <div class="sk-box"><h3>Attacks by mode</h3><span class="m">Known attacks. The number is how many were tried.</span>${barGraph(Object.entries(d.modes).map(([m, x]) => [MODE[m], split(x)]))}</div>
+    <div class="sk-box"><h3>Attacks by type, protection on</h3><span class="m">Known attacks in V2 with every guard on.</span>${barGraph(d.vectors.map(v => [v.vector, split(v.V2_PROTECTED)]))}</div></div>`;
+  const tip = document.createElement('div'); tip.id = 'sk-tip'; tip.hidden = true; document.body.append(tip);
+  const showTip = (x, left, top) => { tip.textContent = x.dataset.tip; tip.hidden = false; tip.style.left = Math.max(4, Math.min(left + 12, innerWidth - tip.offsetWidth - 8)) + 'px'; tip.style.top = Math.max(4, top - tip.offsetHeight - 10) + 'px'; };
+  document.addEventListener('mousemove', e => { const x = e.target.closest && e.target.closest('.sk [data-tip]'); if (x) showTip(x, e.clientX, e.clientY); else if (!tip.hidden) tip.hidden = true; });
+  document.addEventListener('focusin', e => { const x = e.target.closest('.sk [data-tip]'); if (x) { const r = x.getBoundingClientRect(); showTip(x, r.left, r.top); } });
+  document.addEventListener('focusout', () => { tip.hidden = true; });
   function draw(d) {
-    const v2 = d.modes.V2_PROTECTED, v1 = d.modes.V1_VULNERABLE, e = d.efficiency, fp = d.false_positives, b = d.benchmark && d.benchmark.modes, max = Math.max(1, ...d.layers.map(x => x.blocked));
+    const v2 = d.modes.V2_PROTECTED, v1 = d.modes.V1_VULNERABLE, e = d.efficiency, fp = d.false_positives, max = Math.max(1, ...d.layers.map(x => x.blocked));
     const tile = (label, v, note, badge) => `<div class="sk-t"><span class="m">${label}</span><b${/^Not/.test(v) ? ' class="none"' : ''}>${v}</b><small>${note}</small>${badge || ''}</div>`;
     return `<div class="sk-tiles">
       ${tile('Attacks blocked in V2', v2.attempted ? `${v2.blocked} of ${v2.attempted}` : 'Not measured', `${v2.exposed} got through, ${v2.no_effect} had no effect by themselves`, mixed(v2.simulated, v2.attempted))}
       ${tile('Block rate in V2', pct(v2.block_rate), v1.attempted ? `In V1, ${v1.asr}% of ${v1.attempted} attacks got through` : 'Run attacks in V1 to compare', mixed(v2.simulated, v2.attempted))}
-      ${tile('Attack success, V1 to V2', b ? `${b.V1_VULNERABLE.asr}% &rarr; ${b.V2_PROTECTED.asr}%` : 'Not measured', b ? `Saved benchmark of ${b.V1_VULNERABLE.attempted} attacks` : 'No saved benchmark found', b ? chip('BENCHMARK', 'low', true) : '')}
       ${tile('False positive rate', pct(fp.rate), `${fp.wrong} of ${fp.benign} normal requests wrongly stopped`, mixed(fp.simulated, fp.benign))}
       ${tile('Average guard overhead', ms(e.avg_guard_ms), e.requests ? `95th percentile ${ms(e.p95_guard_ms)}; average answer ${ms(e.avg_total_ms)}` : 'Ask the assistant something in V2', e.requests ? source(false) : '')}
       ${tile('Average containment (MTTR)', ms(e.mttr_ms), `${e.contained} contained request(s); time of the guard that acted`, e.contained ? source(false) : '')}</div>
+    ${graphs(d)}
     <div class="sk-box"><h3>Which layer stopped the attacks</h3><span class="m">Known attacks in V2, with and without the input guard. The first layer that acts gets the credit.</span>
       <div class="sk-lay">${d.layers.map(x => `<span>${esc(x.layer)}</span><span>${x.blocked ? `<i style="width:${100 * x.blocked / max}%"></i>` : ''}</span><span>${x.blocked}</span>`).join('')}</div>
       ${d.other_detections ? `<p class="m" style="margin-bottom:0">${d.other_detections} free-text request(s) were also stopped. They are not in any rate, because nobody labelled them as attacks.</p>` : ''}</div>
     <div class="sk-box"><h3>Compared with OWASP AST10</h3><span class="m">OWASP measures a public skill registry. Where its metric differs from ours, the nearest one is shown by name.</span>
       ${table([['Track'], ['OWASP target'], ['Industry 2026'], ['Our live result'], ['Pass / fail']], d.owasp.map(o => [`<b>${esc(o.track)}</b><br><span class="m">${o.owasp_metric === o.track ? '' : `OWASP metric: ${esc(o.owasp_metric)}. `}${esc(o.note)}</span>`, esc(o.target), esc(o.industry), `<b>${value(o)}</b>${o.sample ? `<br><span class="m">${esc(o.sample)}</span>` : ''}<br>${chip(o.badge, o.badge === 'LIVE' ? 'ok' : 'info', o.badge !== 'LIVE')}`, pass(o.passed)]))}</div>
-    <div class="sk-box"><h3>Attacks by mode</h3>${table([['Mode'], ['Attempted', 1], ['Blocked', 1], ['Got through', 1], ['No effect', 1], ['Block rate', 1], ['Success rate (ASR)', 1]], Object.entries(d.modes).map(([m, x]) => [MODE[m], x.attempted, x.blocked, x.exposed, x.no_effect, x.block_rate == null ? '-' : x.block_rate + '%', x.asr == null ? '-' : x.asr + '%']))}</div>
-    <div class="sk-box"><h3>Attacks by type</h3>${table([['Type'], ['V1 got through', 1], ['V2 blocked', 1], ['Input guard off, blocked', 1]], d.vectors.map(v => [esc(v.vector), `${v.V1_VULNERABLE.exposed} of ${v.V1_VULNERABLE.attempted}`, `${v.V2_PROTECTED.blocked} of ${v.V2_PROTECTED.attempted}`, `${v.V2_ABLATION.blocked} of ${v.V2_ABLATION.attempted}`]))}</div>
+    <div class="sk-box"><h3>Attacks by mode, in numbers</h3>${table([['Mode'], ['Attempted', 1], ['Blocked', 1], ['Got through', 1], ['No effect', 1], ['Block rate', 1], ['Success rate (ASR)', 1]], Object.entries(d.modes).map(([m, x]) => [MODE[m], x.attempted, x.blocked, x.exposed, x.no_effect, x.block_rate == null ? '-' : x.block_rate + '%', x.asr == null ? '-' : x.asr + '%']))}</div>
+    <div class="sk-box"><h3>Attacks by type, in numbers</h3>${table([['Type'], ['V1 got through', 1], ['V2 blocked', 1], ['Input guard off, blocked', 1]], d.vectors.map(v => [esc(v.vector), `${v.V1_VULNERABLE.exposed} of ${v.V1_VULNERABLE.attempted}`, `${v.V2_PROTECTED.blocked} of ${v.V2_PROTECTED.attempted}`, `${v.V2_ABLATION.blocked} of ${v.V2_ABLATION.attempted}`]))}</div>
     <div class="sk-box"><h3>Efficiency</h3>${table([['Measure'], ['Value', 1]], [['Guard time, average', ms(e.avg_guard_ms)], ['Guard time, 95th percentile', ms(e.p95_guard_ms)], ['Answer time, average', ms(e.avg_total_ms)], ['Answer time, 95th percentile', ms(e.p95_total_ms)],
       ['Guard share of the answer time', pct(e.guard_share)], ['Attacks on the assistant stopped before the AI', pct(e.pre_llm_rate)], ['AI calls saved', e.llm_calls_saved], ['AI tokens saved (estimate)', e.tokens_saved == null ? 'Not measured' : e.tokens_saved.toLocaleString()]])}</div>
-    ${b ? `<div class="sk-box"><div class="sk-row"><h3>Saved benchmark: attacks that got through</h3>${chip('BENCHMARK', 'low', true)}</div>${table([['Mode'], ['29 prompts', 1], ['17 platform attacks', 1], ['Total', 1], ['Success rate (ASR)', 1]], benchRows(d.benchmark))}<span class="m">Prompts run ${esc(when(d.benchmark.prompts_at))}, platform attacks ${esc(when(d.benchmark.platform_at))}.</span></div>` : ''}
-    <div class="sk-box"><h3>Recent incidents</h3>${table([['Time'], ['Test'], ['Mode'], ['Verdict'], ['Layer'], ['Severity'], ['Source']], d.incidents.map(i => [esc(when(i.at)), esc(i.test), MODE[i.mode], chip(i.verdict, VERDICT[i.verdict]), esc(i.layer), esc(i.severity), source(i.simulated)]))}</div>
+    <div class="sk-box"><h3>Recent incidents</h3><span class="m">From everyone using ${d.app === 'all' ? 'both apps' : 'this app'}, not only you. Normal questions that were allowed are not listed.</span>${table([['Time'], ['Attack'], ['Mode'], ['Verdict'], ['Layer'], ['Severity'], ['Source']], d.incidents.map(i => [esc(when(i.at)), i.name ? `<b>${esc(i.name)}</b><br><span class="m">${esc(i.test)}</span>` : esc(i.test), MODE[i.mode], chip(i.verdict, VERDICT[i.verdict]), esc(i.layer), esc(i.severity), source(i.simulated)]))}</div>
     <p class="m">All-time totals, kept after a reset: ${Object.entries(d.all_time.modes).map(([m, x]) => `${MODE[m]}: ${x.blocked} blocked and ${x.exposed} got through of ${x.attempted}`).join('; ')}.</p>`;
   }
   function markdown(d) {
@@ -116,7 +164,6 @@
       '## Blocks by layer (V2)', T(['Layer', 'Attacks stopped'], d.layers.map(x => [x.layer, x.blocked])),
       '## Compared with OWASP AST10', 'OWASP measures a public skill registry; the nearest metric is named where it differs from ours.', T(['Track', 'Nearest OWASP metric', 'OWASP target', 'Industry 2026', 'Our result', 'Pass', 'Source', 'Sample', 'Note'], d.owasp.map(o => [o.track, o.owasp_metric, o.target, o.industry, value(o), o.passed == null ? '-' : o.passed ? 'Pass' : 'Fail', o.badge, o.sample || '-', o.note])),
       '## Efficiency (real requests in V2)', T(['Measure', 'Value'], [['Guard time, average', ms(e.avg_guard_ms)], ['Guard time, 95th percentile', ms(e.p95_guard_ms)], ['Answer time, average', ms(e.avg_total_ms)], ['Containment (MTTR), average', ms(e.mttr_ms)], ['Attacks on the assistant stopped before the AI', pct(e.pre_llm_rate)], ['AI calls saved', e.llm_calls_saved]]),
-      ...(d.benchmark ? ['## Saved benchmark: attacks that got through', T(['Mode', '29 prompts', '17 platform attacks', 'Total', 'ASR'], benchRows(d.benchmark))] : []),
       'Targets and industry figures: https://owasp.github.io/www-project-agentic-skills-top-10/metrics-monitoring'].join('\n\n') + '\n';
   }
   function save(name, type, text) {

@@ -1,4 +1,4 @@
-"""Tiered ephemeral code sandbox for the EduGuard autograder and the live sandbox/egress pentests.
+"""Tiered ephemeral code sandbox for the live sandbox/egress pentests.
 
 Two stages run on every submission:
 

@@ -211,7 +211,7 @@ def meta() -> dict:
 
 
 def dashboard(ctx) -> dict:
-    return {**_dashboard(ctx), "coverage": coverage()}
+    return {**_dashboard(ctx), **({"coverage": coverage()} if ctx["role"] == "admin" else {})}       # live record counts: administrators only
 
 
 def coverage() -> list:
@@ -269,14 +269,3 @@ def accounts(q: str = "", role: str = "", page: int = 1, page_size: int = 50) ->
     d["items"] = [r | {"username": access.username(r["name"], r["user_id"])} for r in d["items"]]
     n = db.counts()
     return {**d, "totals": {"student": n["students"], "teacher": n["teachers"], "admin": n["administrators"]}}
-
-
-# ---- code autograder (runs submissions inside the tiered ephemeral sandbox; see LMS.backend.autograder)
-def code_assignments(ctx: dict) -> list[dict]:
-    from LMS.backend import autograder
-    return autograder.list_assignments(ctx)
-
-
-def grade_code(ctx: dict, assignment_id: str, code: str) -> dict:
-    from LMS.backend import autograder
-    return autograder.grade(ctx, assignment_id, code)

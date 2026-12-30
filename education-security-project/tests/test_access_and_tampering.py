@@ -222,8 +222,11 @@ def test_preset_names_and_cards(app):
         assert p["label"].endswith("[Sim]" if p["mode"] == "Simulated" else "[Live]") and "|" not in p["label"]
 
 
-def test_dashboard_counts(app):
-    for login, pw in ((None, None), (APPS[app]["staff"], None), (APPS[app]["admin"], PASSWORD)):
+def test_live_database_records_are_for_administrators_only(app):
+    for login, pw in ((None, None), (APPS[app]["staff"], None)):
+        u = User(app, login, pw)
+        assert "coverage" not in u.get("/dashboard").json() and "tables" not in u.get("/health").json()
+    for login, pw in ((APPS[app]["admin"], PASSWORD),):
         cover = dict(User(app, login, pw).get("/dashboard").json()["coverage"])
         assert cover["Students"] == APPS[app]["roles"]["student"] and cover["Administrators"] == APPS[app]["roles"]["admin"]
         db = live.database(app)

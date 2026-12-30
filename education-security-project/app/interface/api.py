@@ -191,8 +191,8 @@ def kpi_script():
 
 @app.get("/api/security/kpis")
 def platform_kpis():
-    """Both apps together. Totals only, so no sign-in is needed; recent incidents are in each app's own KPIs."""
-    return {k: v for k, v in kpi_metrics.summary("all").items() if k != "incidents"}
+    """Both apps together. Totals only, so no sign-in is needed; incidents and the activity graph are in each app's own KPIs (administrators)."""
+    return {k: v for k, v in kpi_metrics.summary("all").items() if k not in ("incidents", "activity")}
 
 
 @app.get("/api/security/status")

@@ -44,7 +44,7 @@ def ext_asset(ext_id: str, filename: str):
 
 @router.get("/api/hub/health")
 def health():
-    return {"status": "ok", "db": db.ensure_db().name, "tables": db.counts(),
+    return {"status": "ok", "db": db.ensure_db().name,
             "extensions": [{k: m[k] for k in ("id", "name", "version", "description") if k in m} for m in extensions.discover()]}
 
 

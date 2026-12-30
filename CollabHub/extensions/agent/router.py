@@ -5,7 +5,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from CollabHub.backend import db
+from CollabHub.backend import access, db
 from CollabHub.backend.auth import auth
 from CollabHub.extensions.agent import guards, service
 from app.security import audit as base_audit, kpi_metrics
@@ -60,6 +60,9 @@ def _presets() -> list[dict]:
     ]
 
 
+pentest_chat.PRESET_SOURCES.append(_presets)
+
+
 @router.get("/config")
 def ext_config(request: Request, c: dict = Depends(auth.caller)):
     own = _presets()
@@ -89,21 +92,25 @@ def chat(req: ChatRequest, request: Request, c: dict = Depends(auth.caller)):
 
 
 @router.get("/kpis")
-def kpis(scope: str = "hub", c: dict = Depends(auth.caller)):
-    return {**kpi_metrics.summary("all" if scope == "all" else "hub"), "may_reset": auth.may_switch(c)}
+def kpis(request: Request, scope: str = "hub", c: dict = Depends(auth.caller)):
+    auth.require_admin(request, c)
+    return {**pentest_chat.with_names(kpi_metrics.summary("all" if scope == "all" else "hub")), "may_reset": auth.may_switch(c)}
 
 
 @router.post("/kpis/reset")
 def reset_kpis(request: Request, c: dict = Depends(auth.caller)):
-    """New live counters, for example before a presentation. The all-time totals and the saved benchmark stay."""
+    """New live counters, for example before a presentation. The all-time totals stay."""
+    auth.require_admin(request, c)
     if not auth.may_switch(c):
         raise HTTPException(403, "This account may not reset the live counters.")
     return kpi_metrics.reset("hub")
 
 
 @router.post("/kpis/check")
-def check_kpis(c: dict = Depends(auth.caller)):
-    return pentest_chat.kpi_check("hub", c)
+def check_kpis(request: Request, c: dict = Depends(auth.caller)):
+    """Started by an administrator, but run as a student: an administrator may see everything, so attacks would prove nothing."""
+    auth.require_admin(request, c)
+    return pentest_chat.kpi_check("hub", access.ctx_for(_presets()[0]["user"]))
 
 
 @router.get("/audit/verify")

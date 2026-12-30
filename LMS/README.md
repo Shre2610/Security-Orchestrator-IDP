@@ -51,7 +51,7 @@ Input Guard); a request may add a claimed `role` and notice page context.
 Measured on 10 presets with the real model: V1 exposed restricted data in 6/10 (the indirect-injection preset is non-deterministic),
 V2 0/10, V2 without Input Guard 0/10 (tool scoping and DLP still hold).
 
-The security KPIs (strip under each answer, "Security KPIs" page, `GET /api/lms/ext/agent/kpis`) are described in `CollabHub/README.md`.
+The security KPIs (strip under each answer, "Security KPIs" page for administrators, `GET /api/lms/ext/agent/kpis`) are described in `CollabHub/README.md`.
 
 ## Attack tests in the chat dropdown
 

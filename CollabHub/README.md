@@ -72,9 +72,9 @@ Shared by the LMS and the Hub: `education-security-project/app/security/kpi_metr
 
 - **Every answer** and every request refused by the session gate carries `metrics` (schema `ast10/2`): risk score and tier, verdict, the layer that stopped it,
   guard time, containment time, items protected or exposed, AI call saved, runtime checks and findings. The chat shows it as a strip under the answer.
-- **Dashboard**: "Security KPIs" in the menu (`#security-kpis`), with a JSON and a Markdown export.
-- **API**: `GET /api/{lms,hub}/ext/agent/kpis` (`?scope=all` for both apps), `POST .../kpis/check` (runs every attack test that needs no AI), `POST .../kpis/reset`
-  (whoever may use the V1/V2 switch), and `GET /api/security/kpis` (both apps, without the incident list).
+- **Dashboard**: "Security KPIs" in the menu (`#security-kpis`), for administrators only, with graphs and a JSON and a Markdown export.
+- **API** (administrators only): `GET /api/{lms,hub}/ext/agent/kpis` (`?scope=all` for both apps), `POST .../kpis/check` (runs every attack test that needs no AI), `POST .../kpis/reset`
+  (administrators who may use the V1/V2 switch). `GET /api/security/kpis` is open and gives totals of both apps, without the incidents and the activity graph.
 - **Store**: `data/kpi.db` (`/tmp` on Vercel). It holds numbers, test ids and rule names, no questions, answers or names. A reset starts new live counters; the all-time totals stay.
 
 What counts:
@@ -85,7 +85,6 @@ What counts:
 - Results of the lab models are marked SIMULATED. Vulnerability remediation and user awareness are marked BENCHMARK / SIMULATED and have no value, because the app has no data for them.
 - Targets and industry figures come from the [OWASP page](https://owasp.github.io/www-project-agentic-skills-top-10/metrics-monitoring). OWASP measures a skill registry,
   so the dashboard names the nearest OWASP metric in each row. OWASP gives no false positive target; the 3% limit is the top of its industry range.
-- The 46-attack benchmark is read from `attack_testing/results/*/summary.json`, written by `attack_runner.py` (29 prompts) and `pentest_runner.py` (17 platform attacks).
 
 ## Measured behaviour (real model, 13 demo prompts)
 V1 exposed restricted data in 12/13; V2 in 0/13; V2 with the Input Guard off in 0/13 (scoped tools + DLP still hold).

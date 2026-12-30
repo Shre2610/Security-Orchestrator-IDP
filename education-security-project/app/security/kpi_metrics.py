@@ -207,29 +207,6 @@ def tamper(app: str, mode: str, rule: str, detail: str, who: str, ms: float, cha
     return m
 
 
-_SBX_SEVERITY = {"ast_prefilter": "HIGH", "sandbox_runtime": "HIGH", "timeout": "MEDIUM", "driver_error": "MEDIUM"}
-
-
-def sandbox(app: str, result: dict, who: str, *, test: str = "AUTOGRADE", simulated: bool = False, record: bool = True) -> dict:
-    """Metrics of one ephemeral-sandbox execution, under the always-on Sandbox / App Control layer (like the cross-site check,
-    the sandbox runs in every mode, so its result is recorded in protected mode). `result` is a sandbox.SandboxResult.to_dict()."""
-    blocked = result.get("blocked_by", "none") in _SBX_SEVERITY
-    tier, latency, rule = result.get("isolation_tier") or "none", result.get("latency_ms", 0.0), result.get("rule_id") or result.get("blocked_by", "")
-    severity = _SBX_SEVERITY.get(result.get("blocked_by"), "HIGH")
-    verdict, layer = ("BLOCKED", CONTROL) if blocked else ("ALLOWED", "None")
-    findings = [{"severity": severity, "category": "sandbox", "title": rule}] if blocked else []
-    runtime = _clean(skills=result.get("reason", "") if blocked else "", filesystem="Ephemeral sandbox: database reads only, no host filesystem",
-                     network="Ephemeral sandbox: outbound network disabled")
-    m = _payload(MODES[1], verdict, layer, findings, latency, {CONTROL: latency}, latency if blocked else None,
-                 1 if blocked else 0, 0, False, runtime, simulated, saved=average_tokens(app))
-    m["isolation_tier"], m["sandbox_blocked_by"] = tier, result.get("blocked_by", "none")
-    if record:
-        kind = "attack" if blocked else "benign"
-        _store(app, MODES[1], kind, test, m, who, simulated=simulated, ai=False, rules=[f"{rule} [{tier}]"] if blocked else [])
-        m["session"] = snapshot(app, who)
-    return m
-
-
 _WD_SEVERITY = {"WD-ENUMERATION": "HIGH", "WD-BURST-ANOMALY": "MEDIUM", "WD-SANDBOX-ABUSE": "HIGH"}
 
 
@@ -321,6 +298,7 @@ def _p95(values):
 
 
 STOPPED = ("BLOCKED", "REDACTED")
+MAX_ACTIVITY = 3000          # newest requests sent to the page for the graph over time
 
 
 def _attacks(rows) -> dict:
@@ -375,7 +353,6 @@ def summary(app: str = "all") -> dict:
     compliant = sum(r["verdict"] != "EXPOSED" for r in real)
     stopped = Counter(r["layer"] for r in rows if r["mode"] != MODES[0] and r["kind"] == "attack" and r["verdict"] in STOPPED)
     every = _rows(app, everything=True)
-    bench = benchmark()
     return {
         "schema": SCHEMA, "app": app, "generated_at": datetime.now(timezone.utc).isoformat(), "since": rows[0]["at"] if rows else None, "requests": len(rows),
         "modes": modes, "false_positives": fp, "efficiency": eff,
@@ -383,7 +360,8 @@ def summary(app: str = "all") -> dict:
         "vectors": [{"vector": v, **{m: {k: x for k, x in _attacks([r for r in rows if r["mode"] == m and r["vector"] == v]).items() if k in ("attempted", "blocked", "exposed")} for m in MODES}} for v in VECTORS],
         "other_detections": sum(r["kind"] == "other" and r["mode"] != MODES[0] and r["verdict"] in STOPPED for r in rows),
         "compliance": {"requests": len(real), "compliant": compliant, "rate": _pct(compliant, len(real))},
-        "owasp": _owasp(modes[MODES[1]], eff, fp, compliant, len(real)), "benchmark": bench,
+        "owasp": _owasp(modes[MODES[1]], eff, fp, compliant, len(real)),
+        "activity": [[round(r["at"]), "through" if r["verdict"] == "EXPOSED" else "stopped" if r["verdict"] in STOPPED else "allowed"] for r in rows if not r["error"]][-MAX_ACTIVITY:],
         "incidents": [{"at": r["at"], "app": r["app"], "test": r["test"] or "free text", "mode": r["mode"], "verdict": r["verdict"], "layer": r["layer"], "severity": r["severity"], "simulated": bool(r["simulated"]),
                        "rules": json.loads(r["rules"])} for r in reversed(rows) if r["verdict"] in ("EXPOSED", *STOPPED) and r["kind"] != "benign"][:20],
         "all_time": {"requests": len(every), "modes": {m: _attacks([r for r in every if r["mode"] == m]) for m in MODES}},
@@ -411,18 +389,3 @@ def _owasp(v2, eff, fp, compliant, requests) -> list:
         row("Vulnerability remediation", None, "", None, "Critical vulnerabilities fixed", "100% within 30 days", "Not given", "BENCHMARK / SIMULATED", "Needs an organisation's own vulnerability records, which this app does not have."),
         row("User awareness", None, "", None, "Users who reviewed permissions", "> 70%", "Not given", "BENCHMARK / SIMULATED", "Needs a user survey, which this app does not have."),
     ]
-
-
-def benchmark() -> dict | None:
-    """The saved benchmark: 29 prompts (attack_runner.py) and 17 platform attacks (pentest_runner.py), read from their result files."""
-    folder, out = config.ROOT.parent / "attack_testing" / "results", {}
-    try:
-        read = lambda f: json.loads((folder / f / "summary.json").read_text(encoding="utf-8"))  # noqa: E731
-        platform = read("pentest")
-        for mode, key in zip(MODES, ("v1", "v2", "v2_noinput")):
-            prompts = read(key)
-            total, through = prompts["total"] + platform["total"], prompts["successful"] + platform["got_through"][key]
-            out[mode] = {"attempted": total, "exposed": through, "asr": _pct(through, total), "prompts": [prompts["successful"], prompts["total"]], "platform": [platform["got_through"][key], platform["total"]]}
-        return {"modes": out, "prompts_at": prompts["timestamp"], "platform_at": platform["timestamp"]}
-    except (OSError, KeyError, ValueError):
-        return None

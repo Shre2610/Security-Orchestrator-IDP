@@ -71,7 +71,7 @@ python LMS/database/seed_lms_db.py
 python CollabHub/database/seed.py
 ```
 
-The security KPI totals (`kpi.db`) are also kept in `/tmp` on Vercel, so they start again when the server instance is replaced. The saved 46-attack benchmark is a file and stays.
+The security KPI totals (`kpi.db`) are also kept in `/tmp` on Vercel, so they start again when the server instance is replaced.
 
 ## Running locally (for reference)
 

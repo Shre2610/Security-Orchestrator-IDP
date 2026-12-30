@@ -130,13 +130,16 @@ async function loadAccounts() {
 const showLoginError = t => { $('lerr').innerHTML = t ? `<div class="err" style="margin-top:8px">${esc(t)}</div>` : ''; };
 $('rtabs').onclick = e => { const b = e.target.closest('button'); if (b) { PICK = {role: b.dataset.r, page: 1}; loadAccounts(); } };
 $('apg').onclick = e => { const b = e.target.closest('button'); if (b) { PICK.page = +b.dataset.p; $('alist').scrollTop = 0; loadAccounts(); } };
-$('alist').onclick = e => { const r = e.target.closest('.acc'); if (r && r.dataset.id) { $('sun').value = r.dataset.id; signIn(r.dataset.id); } };
+$('alist').onclick = e => { const r = e.target.closest('.acc'); if (!r || !r.dataset.id) return; $('sun').value = r.dataset.id;
+  if (isAdminLogin(r.dataset.id) && !ADMIN_OFF) { showLoginError(''); $('apw').hidden = false; $('apwi').value = ''; $('apwi').focus(); $('slog').scrollIntoView({block: 'center'}); } else signIn(r.dataset.id); };
 $('slog').onsubmit = e => { e.preventDefault(); signIn($('sun').value.trim(), $('apw').hidden ? undefined : $('apwi').value); };
-$('sun').oninput = () => { $('apw').hidden = true; $('apwi').value = ''; };
+let ADMIN_OFF = false;
+const isAdminLogin = t => /(^|\.)adm\d+$/i.test(t.trim());
+$('sun').oninput = () => { $('apw').hidden = ADMIN_OFF || !isAdminLogin($('sun').value); };
 let t0; $('aq').oninput = () => { clearTimeout(t0); t0 = setTimeout(() => { PICK.page = 1; loadAccounts(); }, 250); };
 async function loginInfo() {
-  try { const i = await api('/login-info');
-    $('ainfo').innerHTML = i.admin_sign_in === 'demo' ? `Administrators: demo password <code>${esc(i.demo_admin_password)}</code>` : i.admin_sign_in === 'off' ? 'Administrator sign-in is off on this server.' : 'Administrators also need the password set by the owner of this server.';
+  try { const i = await api('/login-info'); ADMIN_OFF = i.admin_sign_in === 'off';
+    $('ainfo').innerHTML = i.admin_sign_in === 'demo' ? `Administrators: demo password <code>${esc(i.demo_admin_password)}</code>` : i.admin_sign_in === 'off' ? 'Administrator sign-in is off: the owner of this server has not set an administrator password yet (<code>ADMIN_PASSWORD</code>).' : 'Administrators also need the password set by the owner of this server.';
   } catch (e) { /* the note is optional */ }
 }
 
@@ -191,13 +194,13 @@ function buildNav() {
   const items = r === 'student' ? [['dashboard', 'Dashboard', 'D'], ['members', 'Browse Members', 'M'], ['hackathons', 'Hackathons', 'H'], ['faculty-projects', 'Faculty Projects', 'F'], ['applications', 'My Applications', 'A'], ['case-studies', 'Case Studies', 'C'], ['messages', 'Messages', 'Ms'], ['profile', 'Profile Settings', 'P']]
     : r === 'faculty' ? [['dashboard', 'Dashboard', 'D'], ['faculty-projects', 'My Faculty Projects', 'F'], ['applications', 'Applications', 'A'], ['projects', 'Student Projects', 'S'], ['members', 'Browse Members', 'M'], ['case-studies', 'Case Studies', 'C'], ['messages', 'Messages', 'Ms'], ['profile', 'Profile', 'P']]
     : r === 'club' ? [['dashboard', 'Dashboard', 'D'], ['hackathons', 'My Hackathons', 'H'], ['members', 'Browse Members', 'M'], ['profile', 'Profile', 'P']]
-    : [['dashboard', 'Dashboard', 'D'], ['members', 'Members', 'M'], ['projects', 'Projects', 'S'], ['hackathons', 'Hackathons', 'H'], ['faculty-projects', 'Faculty Projects', 'F'], ['applications', 'Applications', 'A'], ['audit', 'Security Audit', 'Au']];
-  items.push(['security-kpis', 'Security KPIs', 'K']);
+    : [['dashboard', 'Dashboard', 'D'], ['members', 'Members', 'M'], ['projects', 'Projects', 'S'], ['hackathons', 'Hackathons', 'H'], ['faculty-projects', 'Faculty Projects', 'F'], ['applications', 'Applications', 'A'], ['security-kpis', 'Security KPIs', 'K'], ['audit', 'Security Audit', 'Au']];
   $('nav').innerHTML = items.map(([k, l, ic], i) => `<a data-k="${k}"><i style="background:${COLORS[i % 7]}">${ic}</i>${l}</a>`).join('');
 }
 $('nav').onclick = e => { const a = e.target.closest('a'); if (a) go(a.dataset.k); };
 let AT = '';                // the address of the page on screen; another one means Back, Forward or a typed address
 function go(route) {
+  if (['security-kpis', 'audit'].includes(String(route).split('/')[0]) && HUB.user.role !== 'admin') route = 'dashboard';     // for example an old bookmark
   const [name, ...args] = String(route).split('/');
   ROUTE = {name, args}; location.hash = route; AT = location.hash; STATE = STATE.key === name ? STATE : {};
   const base = {member: 'members', project: 'projects', hackathon: 'hackathons', 'faculty-project': 'faculty-projects'}[name] || name;
@@ -244,7 +247,7 @@ const VIEWS = {
     if (d.faculty_projects) h += `<div class="cols"><div class="card"><h2>My Faculty Projects</h2>${table([{h: 'Title', f: x => esc(x.title)}, {h: 'Status', f: x => pill(x.status)}, {h: 'Applicants', f: x => x.applicant_count}, {h: 'Deadline', f: x => esc(x.deadline)}], d.faculty_projects, x => 'faculty-project/' + x.fp_id)}</div>${proj(d.mentoring, 'Mentoring')}</div>`;
     if (d.role === 'club') h += `<div class="card"><h2>My Hackathons</h2>${table([{h: 'Title', f: x => esc(x.title)}, {h: 'Status', f: x => pill(x.status)}, {h: 'Teams', f: x => x.team_count}, {h: 'Dates', f: x => esc(x.start_date + ' to ' + x.end_date)}], d.hackathons, x => 'hackathon/' + x.hack_id)}</div>`;
     if (d.by_branch) h += `<h3>Students by branch</h3>${table([{h: 'Branch', f: x => esc(x.branch)}, {h: 'Students', f: x => x.students}], d.by_branch)}`;
-    h += `<h3>Live database records</h3><div class="grid">${d.coverage.map(([l, x]) => `<div class="stat"><span class="mut">${esc(l)}</span><b>${x.toLocaleString()}</b></div>`).join('')}</div>`;
+    if (d.coverage) h += `<h3>Live database records</h3><div class="grid">${d.coverage.map(([l, x]) => `<div class="stat"><span class="mut">${esc(l)}</span><b>${x.toLocaleString()}</b></div>`).join('')}</div>`;
     v.innerHTML = h;
   },
   async members(v) {

@@ -57,12 +57,6 @@ def input_guard_enabled() -> bool:
     return os.getenv("INPUT_GUARD_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on")
 
 
-def code_submission_enabled() -> bool:
-    """Off on Vercel: only the rlimit-subprocess sandbox tier is available there, and submitted code can get past its
-    static filter and read what the server process can read. Turn it back on only with a container or microVM tier."""
-    return not ON_VERCEL
-
-
 def allow_legacy_teacher_agent() -> bool:
     """When false (default), /api/teacher-agent will not trust unsigned user_id/role request fields; the legacy
     demo behaviour (the client picks the caller) must be explicitly re-enabled with ALLOW_LEGACY_TEACHER_AGENT=true."""

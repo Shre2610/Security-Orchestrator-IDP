@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from LMS import extensions
-from LMS.backend import db, services
+from LMS.backend import db, helpers, services
 from LMS.backend.auth import auth
 from app.security import session
 
@@ -44,7 +44,7 @@ def ext_asset(ext_id: str, filename: str):
 
 @router.get("/api/lms/health")
 def health():
-    return {"status": "ok", "db": db.ensure_db().name, "tables": db.counts(),
+    return {"status": "ok", "db": db.ensure_db().name,
             "extensions": [{k: m[k] for k in ("id", "name", "version", "description") if k in m} for m in extensions.discover()]}
 
 
@@ -77,6 +77,17 @@ def me(c: dict = Depends(auth.caller)):
 @router.get("/api/lms/dashboard")
 def dashboard(c: dict = Depends(auth.caller)):
     return guarded(services.dashboard, c)
+
+
+@router.get("/api/lms/helpers")
+def quick_help(c: dict = Depends(auth.caller)):
+    """The one-click answers offered to this role."""
+    return helpers.available(c)
+
+
+@router.get("/api/lms/helpers/{helper_id}")
+def quick_help_answer(helper_id: str, c: dict = Depends(auth.caller)):
+    return guarded(helpers.run, c, helper_id)
 
 
 @router.get("/api/lms/search")
@@ -183,21 +194,6 @@ def audit(request: Request, limit: int = 40, c: dict = Depends(auth.caller)):
     auth.require_admin(request, c)
     from app.security import audit as base_audit
     return list(reversed([e for e in base_audit.read_events(1000) if e.get("app") == "lms"]))[: max(1, min(limit, 200))]
-
-
-class CodeSubmission(BaseModel):
-    code: str = ""
-
-
-@router.get("/api/lms/assignments")
-def assignments(c: dict = Depends(auth.caller)):
-    return guarded(services.code_assignments, c)
-
-
-@router.post("/api/lms/assignments/{assignment_id}/submit-code")
-def submit_code(assignment_id: str, b: CodeSubmission, c: dict = Depends(auth.caller)):
-    """Grade a Python submission against the assignment's unit tests inside the tiered ephemeral sandbox."""
-    return guarded(services.grade_code, c, assignment_id, b.code)
 
 
 # ---- extensions plug in here (the core works even if none load)
