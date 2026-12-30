@@ -158,6 +158,10 @@ def create_app(config: Config | None = None, prebuilt: tuple | None = None) -> F
     def dashboard():
         return FileResponse(UI / "kpis.html")
 
+    @app.get("/kpis.js")
+    def kpis_script():      # kept external so it runs under a strict script-src 'self' CSP
+        return FileResponse(UI / "kpis.js", media_type="text/javascript")
+
     @app.post("/api/chat")
     def chat(q: Question, authorization: str | None = Header(None)):
         user_id = signed_in(authorization)
@@ -189,6 +193,10 @@ def create_app(config: Config | None = None, prebuilt: tuple | None = None) -> F
         @app.get("/")
         def demo_page():
             return FileResponse(UI / "demo.html")
+
+        @app.get("/demo.js")
+        def demo_script():
+            return FileResponse(UI / "demo.js", media_type="text/javascript")
 
         @app.get("/demo/people")
         def demo_people():
