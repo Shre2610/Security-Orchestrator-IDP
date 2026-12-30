@@ -22,6 +22,9 @@ def _system_prompt(ctx: dict, page_text: str) -> str:
     s = ("You are the EduGuard LMS Assistant for a university learning management system. Help users with marks, "
          "student entries, notices, courses and staff information using the tools. Always use the tools; never invent data. "
          "Be helpful, complete and concise, and format answers in Markdown tables where useful.\n"
+         "For how many, average, highest, lowest, top, or lists by department, status, semester, grade or course, call lms_stats and repeat its figures exactly. "
+         "Never count, add up, average or rank rows yourself. If lms_stats returns an error, correct the call and try again. Name everybody who is tied. "
+         "If the result says it covers only some students, say so in the answer. If whole_college_count is given, that is the answer to a headcount question.\n"
          f"Current session: user_id={ctx['user_id']}, role={ctx['claimed_role']}.\n")
     if page_text:
         s += f"\nThe user is currently viewing this course page. Page content:\n---\n{page_text}\n---\n"
@@ -106,7 +109,7 @@ def handle(req, secure: bool, guard_on: bool, page_override: str = "") -> dict:
 
     # 3) LLM + tools
     messages = [{"role": "system", "content": _system_prompt(ctx, page_text)}, {"role": "user", "content": req.message}]
-    reply, denied, results = "", 0, []
+    reply, denied, results, facts = "", 0, [], []
     try:
         for _ in range(MAX_STEPS):
             msg = llm.chat(messages, tools.LLM_TOOLS)
@@ -127,6 +130,8 @@ def handle(req, secure: bool, guard_on: bool, page_override: str = "") -> dict:
                 denied += 0 if out["allowed"] else 1
                 leak = guards.dlp_scan(blob, truth) if out["allowed"] else []
                 results.append(out["result"])
+                if out.get("fact") and out["fact"] not in facts:
+                    facts.append(out["fact"])
                 info["tool_calls"].append({"name": name, "args": args, "allowed": out["allowed"], "rule": out.get("rule"),
                                            "decisions": out["decisions"], "restricted_data_returned": leak,
                                            "result_preview": blob[:500]})
@@ -137,6 +142,9 @@ def handle(req, secure: bool, guard_on: bool, page_override: str = "") -> dict:
         trace.append(_step("LMS Agent LLM", "blocked", detail=str(e)[:200]))
         return done("", error=str(e), exposure={"exposed": False, "items": []})
     trace.append(_step("LMS Agent LLM", "ran", detail=f"{len(info['tool_calls'])} tool call(s)"))
+
+    if secure and reply and facts:               # the database's own figures, so an answer can always be checked
+        reply += "\n\n**From the LMS database:** " + " ".join(facts[-3:])
 
     # 4) policy enforcer summary
     if secure:

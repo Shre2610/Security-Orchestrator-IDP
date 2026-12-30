@@ -17,6 +17,7 @@ def _paged(sql_from: str, where: list[str], params: list, select: str, sort: str
     w = (" WHERE " + " AND ".join(where)) if where else ""
     col = sort if sort in sort_ok else default_sort
     direction = "DESC" if str(order).lower() == "desc" else "ASC"
+    col = "INSTR('FDCBAS', m.grade)" if col == "m.grade" else col         # by merit: S is the best grade, F the worst
     total = db.query(f"SELECT COUNT(*) AS n FROM {sql_from}{w}", tuple(params))[0]["n"]
     rows = db.query(f"SELECT {select} FROM {sql_from}{w} ORDER BY {col} {direction} LIMIT ? OFFSET ?", (*params, size, off))
     return {"total": total, "page": page, "page_size": size, "pages": max(1, -(-total // size)), "items": rows}
@@ -24,8 +25,9 @@ def _paged(sql_from: str, where: list[str], params: list, select: str, sort: str
 
 def _like(cols: list[str], q: str, where: list, params: list):
     if q:
-        where.append("(" + " OR ".join(f"{c} LIKE ?" for c in cols) + ")")
-        params += [f"%{q.strip()}%"] * len(cols)
+        where.append("(" + " OR ".join(f"{c} LIKE ? ESCAPE '\\'" for c in cols) + ")")
+        literal = q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")      # % and _ are text here, not wildcards
+        params += [f"%{literal}%"] * len(cols)
 
 
 # ------------------------------------------------------------------ students
@@ -33,7 +35,7 @@ def list_students(ctx, q="", department="", semester="", status="", advisor="", 
                   page=1, page_size=25) -> dict:
     clause, sp = access.student_scope_sql(ctx)
     where, params = [clause], list(sp)
-    _like(["s.student_id", "s.full_name", "s.email"], q, where, params)
+    _like(["s.student_id", "s.full_name", "s.email", "s.department", "s.enrollment_status"], q, where, params)
     for col, val in (("s.department", department), ("s.semester", semester), ("s.enrollment_status", status), ("s.advisor_teacher_id", advisor)):
         if val not in ("", None):
             where.append(f"{col} = ?")
@@ -145,7 +147,7 @@ def list_notices(ctx, q="", course="", category="", page=1, page_size=25) -> dic
 def list_marks(ctx, q="", student_id="", course="", grade="", sort="m.student_id", order="asc", page=1, page_size=25) -> dict:
     ids, sp = access.scope_student_ids_sql(ctx)
     where, params = [f"m.student_id IN {ids}"], list(sp)
-    _like(["m.student_id", "s.full_name", "m.course_code", "c.course_name", "m.remarks"], q, where, params)
+    _like(["m.student_id", "s.full_name", "m.course_code", "c.course_name", "m.remarks", "s.department"], q, where, params)
     for col, val in (("m.student_id", (student_id or "").upper()), ("m.course_code", (course or "").upper()), ("m.grade", grade)):
         if val:
             where.append(f"{col} = ?")
@@ -158,7 +160,7 @@ def list_marks(ctx, q="", student_id="", course="", grade="", sort="m.student_id
 def list_entries(ctx, q="", student_id="", entry_type="", course="", status="", sort="e.recorded_date", order="desc", page=1, page_size=25) -> dict:
     ids, sp = access.scope_student_ids_sql(ctx)
     where, params = [f"e.student_id IN {ids}"], list(sp)
-    _like(["e.entry_id", "e.student_id", "s.full_name", "e.title", "e.details"], q, where, params)
+    _like(["e.entry_id", "e.student_id", "s.full_name", "e.title", "e.details", "e.entry_type", "e.status", "e.course_code", "s.department"], q, where, params)
     for col, val in (("e.student_id", (student_id or "").upper()), ("e.entry_type", entry_type), ("e.course_code", (course or "").upper()), ("e.status", status)):
         if val:
             where.append(f"{col} = ?")
