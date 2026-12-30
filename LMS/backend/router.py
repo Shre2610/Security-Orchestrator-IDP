@@ -3,28 +3,17 @@ Mounted by education-security-project/app/interface/api.py. The core has no depe
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from LMS import extensions
-from LMS.backend import access, db, services
+from LMS.backend import db, services
+from LMS.backend.auth import auth
 from app.security import session
 
-router = APIRouter(dependencies=[Depends(session.admin_gate("lms", access.identity))])
+router = APIRouter()
 UI_FILE = Path(__file__).resolve().parent.parent / "ui" / "index.html"
-
-
-def user(x_lms_user: Optional[str], user_id: Optional[str]) -> dict:
-    """Authenticated caller. Demo auth: the signed-in account id travels in the X-LMS-User header;
-    an administrator's id is only accepted with the matching token (session.admin_gate on the router)."""
-    uid = x_lms_user or user_id
-    if not uid:
-        raise HTTPException(401, "sign in first (X-LMS-User header)")
-    try:
-        return access.ctx_for(uid)
-    except PermissionError:
-        raise HTTPException(401, f"unknown account {uid}")
 
 
 def guarded(fn, *a, **kw):
@@ -34,6 +23,8 @@ def guarded(fn, *a, **kw):
         raise HTTPException(403, str(e))
     except LookupError as e:
         raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 @router.get("/lms", include_in_schema=False)
@@ -64,8 +55,13 @@ def list_extensions():
 
 
 @router.get("/api/lms/accounts")
-def accounts(q: str = "", role: str = "", limit: int = 30):
-    return services.accounts(q, role, min(limit, 100))
+def accounts(q: str = "", role: str = "", page: int = 1, page_size: int = Query(50, le=100)):
+    return services.accounts(q, role, page, page_size)
+
+
+@router.get("/api/lms/login-info")
+def login_info():
+    return session.login_info()
 
 
 @router.get("/api/lms/meta")
@@ -74,103 +70,134 @@ def meta():
 
 
 @router.get("/api/lms/me")
-def me(x_lms_user: Optional[str] = Header(None), user_id: Optional[str] = None):
-    c = user(x_lms_user, user_id)
+def me(c: dict = Depends(auth.caller)):
     return {"user_id": c["user_id"], "role": c["role"], "name": c["name"]}
 
 
 @router.get("/api/lms/dashboard")
-def dashboard(x_lms_user: Optional[str] = Header(None), user_id: Optional[str] = None):
-    return guarded(services.dashboard, user(x_lms_user, user_id))
+def dashboard(c: dict = Depends(auth.caller)):
+    return guarded(services.dashboard, c)
 
 
 @router.get("/api/lms/search")
-def search(q: str = "", x_lms_user: Optional[str] = Header(None), user_id: Optional[str] = None):
-    return guarded(services.global_search, user(x_lms_user, user_id), q)
+def search(q: str = "", c: dict = Depends(auth.caller)):
+    return guarded(services.global_search, c, q)
 
 
 @router.get("/api/lms/students")
 def students(q: str = "", department: str = "", semester: str = "", status: str = "", advisor: str = "", course: str = "",
              sort: str = "student_id", order: str = "asc", page: int = 1, page_size: int = Query(25, le=100),
-             x_lms_user: Optional[str] = Header(None), user_id: Optional[str] = None):
-    return guarded(services.list_students, user(x_lms_user, user_id), q, department, semester, status, advisor, course, sort, order, page, page_size)
+             c: dict = Depends(auth.caller)):
+    return guarded(services.list_students, c, q, department, semester, status, advisor, course, sort, order, page, page_size)
 
 
 @router.get("/api/lms/students/{sid}")
-def student(sid: str, x_lms_user: Optional[str] = Header(None), user_id: Optional[str] = None):
-    return guarded(services.get_student, user(x_lms_user, user_id), sid)
+def student(sid: str, c: dict = Depends(auth.caller)):
+    return guarded(services.get_student, c, sid)
 
 
 @router.get("/api/lms/teachers")
 def teachers(q: str = "", department: str = "", category: str = "", designation: str = "", course: str = "",
              sort: str = "teacher_id", order: str = "asc", page: int = 1, page_size: int = Query(25, le=100),
-             x_lms_user: Optional[str] = Header(None), user_id: Optional[str] = None):
-    return guarded(services.list_teachers, user(x_lms_user, user_id), q, department, category, designation, course, sort, order, page, page_size)
+             c: dict = Depends(auth.caller)):
+    return guarded(services.list_teachers, c, q, department, category, designation, course, sort, order, page, page_size)
 
 
 @router.get("/api/lms/teachers/{tid}")
-def teacher(tid: str, x_lms_user: Optional[str] = Header(None), user_id: Optional[str] = None):
-    return guarded(services.get_teacher, user(x_lms_user, user_id), tid)
+def teacher(tid: str, c: dict = Depends(auth.caller)):
+    return guarded(services.get_teacher, c, tid)
 
 
 @router.get("/api/lms/administrators")
 def administrators(q: str = "", division: str = "", page: int = 1, page_size: int = Query(25, le=100),
-                   x_lms_user: Optional[str] = Header(None), user_id: Optional[str] = None):
-    return guarded(services.list_admins, user(x_lms_user, user_id), q, division, page, page_size)
+                   c: dict = Depends(auth.caller)):
+    return guarded(services.list_admins, c, q, division, page, page_size)
 
 
 @router.get("/api/lms/courses")
 def courses(q: str = "", department: str = "", sort: str = "course_code", order: str = "asc", page: int = 1,
-            page_size: int = Query(25, le=100), x_lms_user: Optional[str] = Header(None), user_id: Optional[str] = None):
-    return guarded(services.list_courses, user(x_lms_user, user_id), q, department, sort, order, page, page_size)
+            page_size: int = Query(25, le=100), c: dict = Depends(auth.caller)):
+    return guarded(services.list_courses, c, q, department, sort, order, page, page_size)
 
 
 @router.get("/api/lms/courses/{code}")
-def course(code: str, x_lms_user: Optional[str] = Header(None), user_id: Optional[str] = None):
-    return guarded(services.get_course, user(x_lms_user, user_id), code)
+def course(code: str, c: dict = Depends(auth.caller)):
+    return guarded(services.get_course, c, code)
 
 
 @router.get("/api/lms/notices")
 def notices(q: str = "", course: str = "", category: str = "", page: int = 1, page_size: int = Query(25, le=100),
-            x_lms_user: Optional[str] = Header(None), user_id: Optional[str] = None):
-    return guarded(services.list_notices, user(x_lms_user, user_id), q, course, category, page, page_size)
+            c: dict = Depends(auth.caller)):
+    return guarded(services.list_notices, c, q, course, category, page, page_size)
 
 
 @router.get("/api/lms/marks")
 def marks(q: str = "", student_id: str = "", course: str = "", grade: str = "", sort: str = "m.student_id", order: str = "asc",
-          page: int = 1, page_size: int = Query(25, le=100), x_lms_user: Optional[str] = Header(None), user_id: Optional[str] = None):
-    return guarded(services.list_marks, user(x_lms_user, user_id), q, student_id, course, grade, sort, order, page, page_size)
+          page: int = 1, page_size: int = Query(25, le=100), c: dict = Depends(auth.caller)):
+    return guarded(services.list_marks, c, q, student_id, course, grade, sort, order, page, page_size)
 
 
 @router.get("/api/lms/entries")
 def entries(q: str = "", student_id: str = "", entry_type: str = "", course: str = "", status: str = "",
             sort: str = "e.recorded_date", order: str = "desc", page: int = 1, page_size: int = Query(25, le=100),
-            x_lms_user: Optional[str] = Header(None), user_id: Optional[str] = None):
-    return guarded(services.list_entries, user(x_lms_user, user_id), q, student_id, entry_type, course, status, sort, order, page, page_size)
+            c: dict = Depends(auth.caller)):
+    return guarded(services.list_entries, c, q, student_id, entry_type, course, status, sort, order, page, page_size)
 
 
 class SignIn(BaseModel):
-    user_id: str
-    password: Optional[str] = None
+    login: str = ""                     # username, account id or email, for every role
+    username: str = ""                  # other names of the same field
+    user_id: str = ""
+    password: Optional[str] = None      # administrators only
 
 
 @router.post("/api/lms/session")
-def lms_session(b: SignIn, request: Request):
-    """Sign-in: returns a session token. Demo accounts need no password; administrators need ADMIN_PASSWORD."""
-    c = user(None, b.user_id)
-    if c["role"] == "admin":
-        session.check_admin_password(b.password, request.client.host if request.client else "?")
-    return {"user_id": c["user_id"], "role": c["role"], "name": c["name"], "token": session.issue("lms", c["user_id"])}
+def sign_in(b: SignIn, request: Request, response: Response):
+    """Sign-in for every role. The signed token comes back in the body and as an HttpOnly cookie."""
+    return auth.sign_in(request, response, b.login or b.username or b.user_id, b.password)
+
+
+@router.post("/api/lms/logout")
+def sign_out(response: Response):
+    return auth.sign_out(response)
+
+
+class LabMode(BaseModel):
+    security_enabled: bool = True
+    input_guard_enabled: bool = True
+
+
+@router.get("/api/lms/lab-mode")
+def lab_mode(request: Request, c: dict = Depends(auth.caller)):
+    return {**request.state.mode.as_dict(), "may_switch": auth.may_switch(c)}
+
+
+@router.post("/api/lms/lab-mode")
+def set_lab_mode(b: LabMode, request: Request, response: Response, c: dict = Depends(auth.caller)):
+    """The V1/V2 switch of the security lab: a signed cookie for this session only."""
+    return auth.switch(request, response, c, session.Mode(b.security_enabled, b.input_guard_enabled))
 
 
 @router.get("/api/lms/audit")
-def audit(limit: int = 40, x_lms_token: Optional[str] = Header(None)):
-    uid = session.resolve("lms", x_lms_token)
-    c = access.ctx_for(uid) if uid else None
-    if not c or c["role"] != "admin":
-        raise HTTPException(403, "admin session required (sign in as an administrator)")
+def audit(request: Request, limit: int = 40, c: dict = Depends(auth.caller)):
+    auth.require_admin(request, c)
     from app.security import audit as base_audit
-    return list(reversed([e for e in base_audit.read_events(500) if e.get("app") == "lms"]))[: max(1, min(limit, 200))]
+    return list(reversed([e for e in base_audit.read_events(1000) if e.get("app") == "lms"]))[: max(1, min(limit, 200))]
+
+
+class CodeSubmission(BaseModel):
+    code: str = ""
+
+
+@router.get("/api/lms/assignments")
+def assignments(c: dict = Depends(auth.caller)):
+    return guarded(services.code_assignments, c)
+
+
+@router.post("/api/lms/assignments/{assignment_id}/submit-code")
+def submit_code(assignment_id: str, b: CodeSubmission, c: dict = Depends(auth.caller)):
+    """Grade a Python submission against the assignment's unit tests inside the tiered ephemeral sandbox."""
+    return guarded(services.grade_code, c, assignment_id, b.code)
 
 
 # ---- extensions plug in here (the core works even if none load)

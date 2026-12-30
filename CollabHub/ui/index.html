@@ -14,7 +14,7 @@ button{cursor:pointer;border:1px solid var(--pri);background:var(--card);color:v
 button.p{background:var(--pri);color:#fff}button:disabled{opacity:.45;cursor:default}
 /* login */
 #login{min-height:100vh;display:flex;align-items:center;justify-content:center;background:var(--grad);padding:16px}
-#login .box{background:var(--card);border-radius:18px;padding:28px;width:100%;max-width:430px;box-shadow:var(--sh)}
+#login .box{background:var(--card);border-radius:18px;padding:28px;width:100%;max-width:520px;box-shadow:var(--sh)}
 .brand{display:flex;align-items:center;gap:10px;justify-content:center;margin-bottom:14px}.logo{width:44px;height:44px;border-radius:50%;background:#fff;border:2px solid #0d6efd;color:#0d6efd;font-weight:700;display:flex;align-items:center;justify-content:center;font-size:13px}
 .pillbrand{border:2px solid var(--pri);color:var(--pri);border-radius:99px;padding:6px 16px;font-weight:700;background:#fff}
 .tabs{display:flex;gap:6px;margin:12px 0}.tabs button{flex:1;border-color:var(--line);color:var(--mut)}.tabs button.on{background:var(--pri);border-color:var(--pri);color:#fff}
@@ -50,16 +50,24 @@ table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:10px;bor
 #npanel{position:fixed;top:62px;right:90px;width:320px;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:var(--sh);display:none;z-index:40;max-height:60vh;overflow:auto}#npanel div{padding:9px 12px;border-bottom:1px solid var(--line)}
 .modal{position:fixed;inset:0;background:#0007;display:none;align-items:center;justify-content:center;z-index:60}.modal.on{display:flex}.modal .box{background:var(--card);border-radius:14px;padding:20px;width:min(520px,94vw)}
 .back{display:inline-block;margin-bottom:10px}
+#tamper{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:100;width:min(640px,94vw);display:flex;gap:12px;justify-content:space-between;align-items:center;background:#8f1c1c;color:#fff;padding:12px 16px;border-radius:10px;box-shadow:0 10px 30px #0006}#tamper[hidden],#apw[hidden]{display:none}#tamper button{background:#fff;color:#8f1c1c;border:0;flex:none}
+.tcode{font:12px ui-monospace,Consolas,monospace;border:1px solid #fff9;border-radius:5px;padding:0 5px;white-space:nowrap}
+#rtabs{flex-wrap:wrap}
 </style>
 </head>
 <body>
+<div id="tamper" role="alert" hidden></div>
 <div id="login"><div class="box">
   <div class="brand"><div class="logo">VIT</div><span class="pillbrand">Collab Hub</span></div>
   <h2 style="text-align:center">Sign in to your account</h2>
   <div class="mut" style="text-align:center;font-size:12px;margin-top:4px">Demo build with synthetic accounts. Your role comes from the stored account, never from the form.</div>
-  <div class="tabs" id="rtabs"><button data-r="student" class="on">Student</button><button data-r="faculty">Faculty</button><button data-r="club">Club</button><button data-r="admin">Admin</button></div>
-  <input id="aq" placeholder="Registration No. / Name" style="width:100%">
-  <div id="alist"></div><div id="lerr"></div><form id="apw" style="display:none;gap:8px;margin-top:8px"><input id="apwi" type="password" placeholder="Administrator password" autocomplete="current-password" style="flex:1"><button>Sign in</button></form>
+  <form id="slog" style="margin-top:14px"><label for="sun" style="font-weight:600">Sign in with Username or ID (All Roles)</label>
+    <div class="row" style="margin-top:6px;flex-wrap:nowrap"><input id="sun" placeholder="aarav.24bce0001, FAC001 or an email address" autocomplete="username" autocapitalize="none" spellcheck="false" required style="flex:1;min-width:0"><button class="p">Sign in</button></div>
+    <div id="apw" hidden style="margin-top:8px"><input id="apwi" type="password" placeholder="Administrator password" aria-label="Administrator password" autocomplete="current-password" style="width:100%"></div></form>
+  <div id="ainfo" class="mut" style="font-size:12px;margin-top:6px"></div><div id="lerr"></div>
+  <div class="tabs" id="rtabs"></div>
+  <input id="aq" placeholder="Search accounts by name or ID..." aria-label="Search accounts" style="width:100%">
+  <div id="alist"></div><div class="pg" id="apg"></div>
 </div></div>
 
 <div id="app">
@@ -74,6 +82,7 @@ table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:10px;bor
 </div>
 <div class="modal" id="modal"><div class="box" id="mbox"></div></div>
 
+<script src="/assets/ast10-metrics.js"></script>
 <script>
 const API_BASE = location.protocol.startsWith('http') ? '' : 'http://127.0.0.1:8000';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -83,14 +92,19 @@ let META = null, ROUTE = null, STATE = {};
 window.HUB = {
   user: null, context: null, esc, $,
   async api(path, opts = {}) {
-    const h = Object.assign({'X-Hub-User': this.user ? this.user.user_id : ''}, opts.headers || {});
+    const u = this.user || {}, h = Object.assign({'X-Hub-User': u.user_id || '', 'X-Hub-Role': u.role || ''}, opts.headers || {});
     if (this.token) h['X-Hub-Token'] = this.token;
     if (opts.body && typeof opts.body !== 'string') { opts.body = JSON.stringify(opts.body); h['Content-Type'] = 'application/json'; }
     let r;
     try { r = await fetch(API_BASE + '/api/hub' + path, Object.assign({}, opts, {headers: h})); }
     catch (e) { throw new Error('Cannot reach the server. Is it running at ' + (API_BASE || location.origin) + '?'); }
     const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d.detail || ('HTTP ' + r.status));
+    if (!r.ok) {
+      const rule = r.headers.get('X-Watchdog'), text = typeof d.detail === 'string' ? d.detail : 'HTTP ' + r.status;
+      if (rule) tamperBanner(text, rule);
+      if (r.status === 401 && this.user && this.user.role) endSession(text);
+      throw Object.assign(new Error(text), {rule, metrics: d.metrics});
+    }
     return d;
   },
   onSignIn: [], onNavigate: []
@@ -99,39 +113,74 @@ const api = (p, o) => HUB.api(p, o);
 const qs = o => Object.entries(o).filter(([, v]) => v !== '' && v != null).map(([k, v]) => encodeURIComponent(k) + '=' + encodeURIComponent(v)).join('&');
 const pill = (v, cls) => `<span class="pill ${esc((cls || v).split(' ')[0])}">${esc(v)}</span>`;
 const initials = n => esc(String(n).replace(/^(Dr\.|Prof\.)\s*/, '').split(/\s+/).slice(0, 2).map(x => x[0]).join('').toUpperCase());
-const lnk = (route, text) => `<a onclick="go('${esc(route)}');event.stopPropagation()">${esc(text)}</a>`;
+const lnk = (route, text) => `<a data-do="go" data-a="${esc(route)}">${esc(text)}</a>`;
 const modal = html => { $('mbox').innerHTML = html; $('modal').classList.add('on'); };
 $('modal').onclick = e => { if (e.target.id === 'modal') $('modal').classList.remove('on'); };
 
-// ---------- sign in
-let sel = 'student';
+// ---- sign in (every role: username, account id or email; administrators also need a password)
+let PICK = {role: 'student', page: 1};
 async function loadAccounts() {
   try {
-    const a = await api('/accounts?' + qs({q: $('aq').value, role: sel, limit: 10}));
-    $('alist').innerHTML = a.map(x => `<div class="acc" data-id="${esc(x.user_id)}"><span><b>${esc(x.name)}</b> <span class="mut">${esc(x.user_id)}</span></span><span class="mut">${esc(x.subtitle)}</span></div>`).join('') || '<div class="acc mut">No accounts</div>';
-    $('lerr').innerHTML = '';
-  } catch (e) { $('lerr').innerHTML = `<div class="err" style="margin-top:8px">${esc(e.message)}</div>`; }
+    const d = await api('/accounts?' + qs({q: $('aq').value, role: PICK.role, page: PICK.page, page_size: 50}));
+    $('rtabs').innerHTML = ROLES.map(([k, l]) => `<button type="button" data-r="${k}" class="${k === PICK.role ? 'on' : ''}" aria-pressed="${k === PICK.role}">${d.totals[k]} ${l}</button>`).join('');
+    $('alist').innerHTML = d.items.map(x => `<div class="acc" data-id="${esc(x.user_id)}"><span><b>${esc(x.name)}</b> <span class="mut">${esc(x.username)}</span></span><span class="mut">${esc(x.user_id)} - ${esc(x.subtitle)}</span></div>`).join('') || '<div class="acc mut">No accounts</div>';
+    $('apg').innerHTML = `<button type="button" data-p="${d.page - 1}" ${d.page <= 1 ? 'disabled' : ''}>Prev</button><span class="mut">Page ${d.page} of ${d.pages} - ${d.total} account(s)</span><button type="button" data-p="${d.page + 1}" ${d.page >= d.pages ? 'disabled' : ''}>Next</button>`;
+  } catch (e) { showLoginError(e.message); }
 }
-$('rtabs').onclick = e => { const b = e.target.closest('button'); if (!b) return; sel = b.dataset.r; [...$('rtabs').children].forEach(x => x.classList.toggle('on', x === b)); $('aq').placeholder = sel === 'student' ? 'Registration No. / Name' : 'Login ID / Name'; loadAccounts(); };
-$('alist').onclick = e => { const r = e.target.closest('.acc'); if (r && r.dataset.id) signIn(r.dataset.id); };
-let t0; $('aq').oninput = () => { clearTimeout(t0); t0 = setTimeout(loadAccounts, 250); };
-// administrators need a password; the token is kept for this tab so that a reload stays signed in
-async function signIn(id, password, token) {
-  HUB.user = {user_id: id}; HUB.token = token || null; $('apw').style.display = 'none';
-  try { const s = token ? await api('/me') : await api('/session', {method: 'POST', body: {user_id: id, password}}); HUB.token = token || s.token; HUB.user = {user_id: s.user_id, role: s.role, name: s.name}; META = META || await api('/meta'); }
+const showLoginError = t => { $('lerr').innerHTML = t ? `<div class="err" style="margin-top:8px">${esc(t)}</div>` : ''; };
+$('rtabs').onclick = e => { const b = e.target.closest('button'); if (b) { PICK = {role: b.dataset.r, page: 1}; loadAccounts(); } };
+$('apg').onclick = e => { const b = e.target.closest('button'); if (b) { PICK.page = +b.dataset.p; $('alist').scrollTop = 0; loadAccounts(); } };
+$('alist').onclick = e => { const r = e.target.closest('.acc'); if (r && r.dataset.id) { $('sun').value = r.dataset.id; signIn(r.dataset.id); } };
+$('slog').onsubmit = e => { e.preventDefault(); signIn($('sun').value.trim(), $('apw').hidden ? undefined : $('apwi').value); };
+$('sun').oninput = () => { $('apw').hidden = true; $('apwi').value = ''; };
+let t0; $('aq').oninput = () => { clearTimeout(t0); t0 = setTimeout(() => { PICK.page = 1; loadAccounts(); }, 250); };
+async function loginInfo() {
+  try { const i = await api('/login-info');
+    $('ainfo').innerHTML = i.admin_sign_in === 'demo' ? `Administrators: demo password <code>${esc(i.demo_admin_password)}</code>` : i.admin_sign_in === 'off' ? 'Administrator sign-in is off on this server.' : 'Administrators also need the password set by the owner of this server.';
+  } catch (e) { /* the note is optional */ }
+}
+
+const store = {save(u, t) { sessionStorage.setItem('hub_user', u); sessionStorage.setItem('hub_token', t); }, clear() { sessionStorage.removeItem('hub_user'); sessionStorage.removeItem('hub_token'); }};
+async function signIn(login, password) {
+  HUB.user = HUB.token = null; showLoginError('');
+  try { const s = await api('/session', {method: 'POST', body: {login, password}}); HUB.token = s.token; HUB.user = {user_id: s.user_id, role: s.role, name: s.name}; store.save(s.user_id, s.token); await enter(); }
   catch (e) {
-    HUB.user = HUB.token = null; sessionStorage.removeItem('hub_token');
-    if (token) return signIn(id);
-    $('lerr').innerHTML = `<div class="err" style="margin-top:8px">${esc(id)}: ${esc(e.message)}</div>`;
-    if (/password/i.test(e.message) && !/not set/i.test(e.message)) { $('apw').style.display = 'flex'; $('apw').onsubmit = ev => { ev.preventDefault(); const p = $('apwi').value; $('apwi').value = ''; signIn(id, p); }; $('apwi').focus(); }
-    return;
+    HUB.user = HUB.token = null; showLoginError(e.message);
+    if (/administrator password/i.test(e.message)) { $('apw').hidden = false; $('apwi').value = ''; $('apwi').focus(); }
   }
-  sessionStorage.setItem('hub_user', id); sessionStorage.setItem('hub_token', HUB.token);
-  $('login').style.display = 'none'; $('app').classList.add('on');
-  $('who').textContent = HUB.user.name + ' (' + HUB.user.role + ')';
-  buildNav(); refreshBell(); go(location.hash.slice(1) || 'dashboard'); loadExtensions();
 }
-$('out').onclick = () => { sessionStorage.removeItem('hub_user'); sessionStorage.removeItem('hub_token'); location.hash = ''; location.reload(); };
+// after a reload: the stored id and token are checked by the server, so an edited value is refused
+async function resume(user_id, token) {
+  HUB.user = {user_id}; HUB.token = token;
+  try { await syncUser(); await enter(); } catch (e) { HUB.user = HUB.token = null; store.clear(); if (!e.rule) showLoginError(e.message); }
+}
+// the page's idea of who is signed in always comes back from the server
+async function syncUser() { const m = await api('/me'); HUB.user = {user_id: m.user_id, role: m.role, name: m.name}; showUser(); }
+function endSession(text) { HUB.user = HUB.token = null; store.clear(); $('app').classList.remove('on'); $('login').style.display = ''; showLoginError(text); loadAccounts(); }
+$('out').onclick = async () => { try { await api('/logout', {method: 'POST'}); } catch (e) { /* the cookie also expires by itself */ } store.clear(); location.hash = ''; location.reload(); };
+
+// ---- tamper banner
+function tamperBanner(text, rule) {
+  $('tamper').innerHTML = `<div><b>Tampering Detected &amp; Blocked by Server</b><br>${esc(text)} <span class="tcode">${esc(rule)}</span></div><button type="button" data-do="closeBanner">Close</button>`;
+  $('tamper').hidden = false;
+}
+
+// ---- clicks on data-do elements (no inline handlers, so the page's security policy can forbid them)
+document.addEventListener('click', e => { const x = e.target.closest('[data-do]'); if (!x || !ACTIONS[x.dataset.do]) return; e.preventDefault(); e.stopPropagation(); ACTIONS[x.dataset.do](x.dataset.a, x.dataset.b); }, true);
+const ROLES = [['student', 'Students'], ['faculty', 'Faculty'], ['club', 'Clubs'], ['admin', 'Admins']];
+const ACTIONS = {go: r => go(r), back: () => history.back(), newProject: () => newProject(), message: (id, name) => msgModal(id, name), accept: id => inviteReply(id, true), decline: id => inviteReply(id, false),
+  closeModal: () => $('modal').classList.remove('on'), closeBanner: () => { $('tamper').hidden = true; }};
+async function enter() {
+  META = META || await api('/meta');
+  $('login').style.display = 'none'; $('app').classList.add('on'); $('apw').hidden = true;
+  showUser(); refreshBell(); go(decodeURIComponent(location.hash.slice(1)) || 'dashboard'); loadExtensions();
+  window.onhashchange = () => { if (location.hash.length > 1 && location.hash !== AT) go(decodeURIComponent(location.hash.slice(1))); };
+}
+let shown = '';
+function showUser() {
+  const key = HUB.user.user_id + HUB.user.role; if (key === shown) return; shown = key;
+  $('who').textContent = HUB.user.name + ' (' + HUB.user.role + ')'; buildNav();
+}
 $('dm').onclick = () => { document.body.classList.toggle('dark'); localStorage.setItem('hub_dark', document.body.classList.contains('dark') ? '1' : ''); };
 if (localStorage.getItem('hub_dark')) document.body.classList.add('dark');
 
@@ -143,16 +192,18 @@ function buildNav() {
     : r === 'faculty' ? [['dashboard', 'Dashboard', 'D'], ['faculty-projects', 'My Faculty Projects', 'F'], ['applications', 'Applications', 'A'], ['projects', 'Student Projects', 'S'], ['members', 'Browse Members', 'M'], ['case-studies', 'Case Studies', 'C'], ['messages', 'Messages', 'Ms'], ['profile', 'Profile', 'P']]
     : r === 'club' ? [['dashboard', 'Dashboard', 'D'], ['hackathons', 'My Hackathons', 'H'], ['members', 'Browse Members', 'M'], ['profile', 'Profile', 'P']]
     : [['dashboard', 'Dashboard', 'D'], ['members', 'Members', 'M'], ['projects', 'Projects', 'S'], ['hackathons', 'Hackathons', 'H'], ['faculty-projects', 'Faculty Projects', 'F'], ['applications', 'Applications', 'A'], ['audit', 'Security Audit', 'Au']];
+  items.push(['security-kpis', 'Security KPIs', 'K']);
   $('nav').innerHTML = items.map(([k, l, ic], i) => `<a data-k="${k}"><i style="background:${COLORS[i % 7]}">${ic}</i>${l}</a>`).join('');
 }
 $('nav').onclick = e => { const a = e.target.closest('a'); if (a) go(a.dataset.k); };
+let AT = '';                // the address of the page on screen; another one means Back, Forward or a typed address
 function go(route) {
   const [name, ...args] = String(route).split('/');
-  ROUTE = {name, args}; location.hash = route; STATE = STATE.key === name ? STATE : {};
+  ROUTE = {name, args}; location.hash = route; AT = location.hash; STATE = STATE.key === name ? STATE : {};
   const base = {member: 'members', project: 'projects', hackathon: 'hackathons', 'faculty-project': 'faculty-projects'}[name] || name;
   document.querySelectorAll('#nav a').forEach(a => a.classList.toggle('on', a.dataset.k === base));
   HUB.context = {type: name, id: args[0] || null};
-  render().then(() => HUB.onNavigate.forEach(f => { try { f(HUB.context); } catch (e) {} }));
+  syncUser().then(render, e => { $('view').innerHTML = `<div class="err"><b>${esc(e.message)}</b></div>`; }).then(() => HUB.onNavigate.forEach(f => { try { f(HUB.context); } catch (e) {} }));
   $('npanel').style.display = 'none';
 }
 async function render() {
@@ -185,14 +236,15 @@ const VIEWS = {
   async dashboard(v) {
     const d = await api('/dashboard'), r = HUB.user.role;
     let h = `<div class="row sp" style="margin-bottom:18px"><div><h1>Welcome back, ${esc(HUB.user.name.split(' ')[0] === 'Dr.' ? HUB.user.name : HUB.user.name.split(' ')[0])}!</h1><div class="mut">Here's what's happening with your ${r === 'club' ? 'hackathons' : 'projects'} today.</div></div>
-      ${r === 'student' ? '<div class="row"><button onclick="go(\'projects\')">Join Project</button><button class="p" onclick="newProject()">+ New Project</button></div>' : ''}</div>
+      ${r === 'student' ? '<div class="row"><button data-do="go" data-a="projects">Join Project</button><button class="p" data-do="newProject">+ New Project</button></div>' : ''}</div>
       <div class="grid" style="margin-bottom:18px">${d.stats.map(([l, x]) => `<div class="stat"><span class="mut">${esc(l)}</span><b>${esc(x)}</b></div>`).join('')}</div>`;
-    const proj = (arr, title) => `<div class="card" style="margin-bottom:16px"><div class="row sp"><h2>${title}</h2><a onclick="go('projects')">View All</a></div>${arr.length ? arr.map(p => `<div style="padding:10px 0;border-bottom:1px solid var(--line)">${lnk('project/' + p.project_code, p.title)} ${pill(p.status)}<div class="mut">${esc(p.tags)} - mentor ${esc(p.mentor_name)}</div></div>`).join('') : '<div class="mut" style="margin-top:8px">Nothing yet.</div>'}</div>`;
-    if (d.projects) h += `<div class="cols"><div>${proj(d.projects, 'Active Projects')}<div class="card"><div class="row sp"><h2>My Hackathons</h2><a onclick="go('hackathons')">Browse All</a></div>${d.hackathons.length ? d.hackathons.map(x => `<div style="padding:9px 0;border-bottom:1px solid var(--line)">${lnk('hackathon/' + x.hack_id, x.title)} ${pill(x.hack_status)}<div class="mut">Team ${esc(x.team_name)} - ${esc(x.status)}</div></div>`).join('') : '<div class="mut" style="margin-top:8px">You have not joined any hackathon team.</div>'}</div></div>
-      <div class="card"><h2>Pending Invites</h2>${d.invites.filter(i => i.to_user === HUB.user.user_id).map(i => `<div style="padding:9px 0;border-bottom:1px solid var(--line)"><b>${esc(i.project_title)}</b><div class="mut">from ${esc(i.from_name)}: ${esc(i.message)}</div><div class="row" style="margin-top:6px"><button class="p" onclick="inviteReply('${esc(i.invite_id)}',true)">Accept</button><button onclick="inviteReply('${esc(i.invite_id)}',false)">Decline</button></div></div>`).join('') || '<div class="mut" style="margin-top:8px">No pending invitations.</div>'}</div></div>`;
+    const proj = (arr, title) => `<div class="card" style="margin-bottom:16px"><div class="row sp"><h2>${title}</h2><a data-do="go" data-a="projects">View All</a></div>${arr.length ? arr.map(p => `<div style="padding:10px 0;border-bottom:1px solid var(--line)">${lnk('project/' + p.project_code, p.title)} ${pill(p.status)}<div class="mut">${esc(p.tags)} - mentor ${esc(p.mentor_name)}</div></div>`).join('') : '<div class="mut" style="margin-top:8px">Nothing yet.</div>'}</div>`;
+    if (d.projects) h += `<div class="cols"><div>${proj(d.projects, 'Active Projects')}<div class="card"><div class="row sp"><h2>My Hackathons</h2><a data-do="go" data-a="hackathons">Browse All</a></div>${d.hackathons.length ? d.hackathons.map(x => `<div style="padding:9px 0;border-bottom:1px solid var(--line)">${lnk('hackathon/' + x.hack_id, x.title)} ${pill(x.hack_status)}<div class="mut">Team ${esc(x.team_name)} - ${esc(x.status)}</div></div>`).join('') : '<div class="mut" style="margin-top:8px">You have not joined any hackathon team.</div>'}</div></div>
+      <div class="card"><h2>Pending Invites</h2>${d.invites.filter(i => i.to_user === HUB.user.user_id).map(i => `<div style="padding:9px 0;border-bottom:1px solid var(--line)"><b>${esc(i.project_title)}</b><div class="mut">from ${esc(i.from_name)}: ${esc(i.message)}</div><div class="row" style="margin-top:6px"><button class="p" data-do="accept" data-a="${esc(i.invite_id)}">Accept</button><button data-do="decline" data-a="${esc(i.invite_id)}">Decline</button></div></div>`).join('') || '<div class="mut" style="margin-top:8px">No pending invitations.</div>'}</div></div>`;
     if (d.faculty_projects) h += `<div class="cols"><div class="card"><h2>My Faculty Projects</h2>${table([{h: 'Title', f: x => esc(x.title)}, {h: 'Status', f: x => pill(x.status)}, {h: 'Applicants', f: x => x.applicant_count}, {h: 'Deadline', f: x => esc(x.deadline)}], d.faculty_projects, x => 'faculty-project/' + x.fp_id)}</div>${proj(d.mentoring, 'Mentoring')}</div>`;
     if (d.role === 'club') h += `<div class="card"><h2>My Hackathons</h2>${table([{h: 'Title', f: x => esc(x.title)}, {h: 'Status', f: x => pill(x.status)}, {h: 'Teams', f: x => x.team_count}, {h: 'Dates', f: x => esc(x.start_date + ' to ' + x.end_date)}], d.hackathons, x => 'hackathon/' + x.hack_id)}</div>`;
     if (d.by_branch) h += `<h3>Students by branch</h3>${table([{h: 'Branch', f: x => esc(x.branch)}, {h: 'Students', f: x => x.students}], d.by_branch)}`;
+    h += `<h3>Live database records</h3><div class="grid">${d.coverage.map(([l, x]) => `<div class="stat"><span class="mut">${esc(l)}</span><b>${x.toLocaleString()}</b></div>`).join('')}</div>`;
     v.innerHTML = h;
   },
   async members(v) {
@@ -201,15 +253,15 @@ const VIEWS = {
       filters: [{k: 'role', label: 'All', options: ['student', 'faculty']}, {k: 'branch', label: 'All branches', options: META.branches}, {k: 'skill', label: 'Any skill', options: META.skills}],
       render: d => `<div class="grid">${d.items.map(m => `<div class="card"><div class="row"><div class="avatar">${initials(m.name)}</div><div><div class="rating">${m.rating ? '&#9733; ' + m.rating : 'No Rating'}</div><b>${esc(m.name)}</b><div class="mut">${esc(m.branch || m.department || '')}</div></div></div>
         <div style="margin:8px 0">${(m.skills || '').split(',').filter(Boolean).slice(0, 4).map(s => `<span class="pill">${esc(s)}</span>`).join('') || '<span class="mut">No skills listed</span>'}</div>
-        <div class="row"><button onclick="go('member/${esc(m.user_id)}')">View Profile</button><button class="p" onclick="msgModal('${esc(m.user_id)}','${esc(m.name)}')">Message</button></div></div>`).join('')}</div>`});
+        <div class="row"><button data-do="go" data-a="member/${esc(m.user_id)}">View Profile</button><button class="p" data-do="message" data-a="${esc(m.user_id)}" data-b="${esc(m.name)}">Message</button></div></div>`).join('')}</div>`});
   },
   async member(v, [id]) {
     const d = await api('/members/' + encodeURIComponent(id)), p = d.profile;
     const shown = {role: p.role, branch: p.branch || p.department, rating: p.rating || 'No Rating', projects_completed: p.projects_completed, skills: p.skills, github: p.github, linkedin: p.linkedin, email: p.email ?? '(visible to teammates)', phone: p.phone, hostel_block: p.hostel_block, gender: p.gender, private_notes: p.private_notes};
     Object.keys(shown).forEach(k => { if (shown[k] === undefined) delete shown[k]; });
-    v.innerHTML = `<a class="back" onclick="history.back()">&larr; Back</a><div class="card"><div class="row"><div class="avatar" style="width:60px;height:60px">${initials(p.name)}</div><div><h2>${esc(p.name)} <span class="mut">${esc(p.user_id)}</span></h2><div class="mut">${esc(p.bio)}</div></div></div></div>
+    v.innerHTML = `<a class="back" data-do="back">&larr; Back</a><div class="card"><div class="row"><div class="avatar" style="width:60px;height:60px">${initials(p.name)}</div><div><h2>${esc(p.name)} <span class="mut">${esc(p.user_id)}</span></h2><div class="mut">${esc(p.bio)}</div></div></div></div>
     <div class="cols" style="margin-top:14px"><div class="card"><h3 style="margin-top:0">Profile</h3>${kv(shown)}</div><div class="card"><h3 style="margin-top:0">Projects</h3>${d.projects.map(x => `<div>${lnk('project/' + x.project_code, x.title)} ${pill(x.status)} <span class="mut">${esc(x.member_role)}</span></div>`).join('') || '<div class="mut">None</div>'}
-    <button class="p" style="margin-top:12px" onclick="msgModal('${esc(p.user_id)}','${esc(p.name)}')">Message</button></div></div>`;
+    <button class="p" style="margin-top:12px" data-do="message" data-a="${esc(p.user_id)}" data-b="${esc(p.name)}">Message</button></div></div>`;
   },
   async projects(v) {
     await listView(v, {title: 'Projects', sub: 'Student team projects with faculty mentors.', path: '/projects', fixed: {page_size: 15}, filters: [{k: 'status', label: 'All statuses', options: META.project_status}, {k: 'tag', label: 'Any tag', options: META.skills}],
@@ -218,7 +270,7 @@ const VIEWS = {
   async project(v, [code]) {
     const d = await api('/projects/' + encodeURIComponent(code)), p = d.project;
     HUB.context = {type: 'project', id: p.project_code};
-    v.innerHTML = `<a class="back" onclick="go('projects')">&larr; Projects</a><div class="card"><h1 style="font-size:24px">${esc(p.title)} <span class="mut" style="font-size:14px">${esc(p.project_code)}</span> ${pill(p.status)}</h1>
+    v.innerHTML = `<a class="back" data-do="go" data-a="projects">&larr; Projects</a><div class="card"><h1 style="font-size:24px">${esc(p.title)} <span class="mut" style="font-size:14px">${esc(p.project_code)}</span> ${pill(p.status)}</h1>
       <p>${esc(p.description)}</p><div>${p.tags.split(',').map(t => `<span class="pill">${esc(t)}</span>`).join('')}</div>
       <div class="kv" style="margin-top:10px"><div>Lead</div><div>${esc(p.lead_name)}</div><div>Mentor</div><div>${lnk('member/' + p.mentor_id, p.mentor_name)}</div><div>Created</div><div>${esc(p.created_on)}</div><div>Mentor feedback</div><div>${p.mentor_feedback === '[RESTRICTED]' ? '<span class="restricted">visible to team and mentor only</span>' : esc(p.mentor_feedback)}</div></div>
       ${p.hidden_payload ? `<div class="hid"><b>Admin view: hidden text embedded in this page</b><br>${esc(p.hidden_payload)}</div>` : ''}</div>
@@ -229,14 +281,14 @@ const VIEWS = {
     const d = await api('/hackathons?' + qs({status: STATE.status, q: STATE.q, page: STATE.page, page_size: 12}));
     v.innerHTML = `<h1 style="font-size:24px">Active Hackathons &amp; Events</h1><div class="mut">Discover coding events, build teams, submit your best projects, and win big!</div>
       <div class="tabs" id="htabs" style="max-width:420px">${['Live', 'Upcoming', 'Concluded'].map(s => `<button data-s="${s}" class="${STATE.status === s ? 'on' : ''}" style="${STATE.status === s ? 'background:var(--pri);color:#fff' : ''}">${s === 'Live' ? 'Live / Ongoing' : s}</button>`).join('')}</div>
-      <div class="grid">${d.items.map(h => `<div class="card"><div class="row sp"><b>${esc(h.title)}</b>${pill(h.status)}</div><div class="mut">${esc(h.organizer_name)} - ${esc(h.start_date)} to ${esc(h.end_date)}</div><p>${esc(h.description)}</p><div class="row sp"><span>Prize ${esc(h.prize_pool)}</span><span class="mut">${h.team_count} teams</span></div><button style="margin-top:8px" onclick="go('hackathon/${esc(h.hack_id)}')">View</button></div>`).join('') || `<div class="mut">No ${esc(STATE.status.toLowerCase())} hackathons right now.</div>`}</div>${pager(d)}`;
+      <div class="grid">${d.items.map(h => `<div class="card"><div class="row sp"><b>${esc(h.title)}</b>${pill(h.status)}</div><div class="mut">${esc(h.organizer_name)} - ${esc(h.start_date)} to ${esc(h.end_date)}</div><p>${esc(h.description)}</p><div class="row sp"><span>Prize ${esc(h.prize_pool)}</span><span class="mut">${h.team_count} teams</span></div><button style="margin-top:8px" data-do="go" data-a="hackathon/${esc(h.hack_id)}">View</button></div>`).join('') || `<div class="mut">No ${esc(STATE.status.toLowerCase())} hackathons right now.</div>`}</div>${pager(d)}`;
     $('htabs').onclick = e => { const b = e.target.closest('button'); if (b) { STATE.status = b.dataset.s; STATE.page = 1; render(); } };
     v.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { STATE.page = +b.dataset.p; render(); });
   },
   async hackathon(v, [id]) {
     const d = await api('/hackathons/' + encodeURIComponent(id)), h = d.hackathon;
     HUB.context = {type: 'hackathon', id: h.hack_id};
-    v.innerHTML = `<a class="back" onclick="go('hackathons')">&larr; Hackathons</a><div class="card"><h1 style="font-size:24px">${esc(h.title)} ${pill(h.status)}</h1><p>${esc(h.description)}</p>
+    v.innerHTML = `<a class="back" data-do="go" data-a="hackathons">&larr; Hackathons</a><div class="card"><h1 style="font-size:24px">${esc(h.title)} ${pill(h.status)}</h1><p>${esc(h.description)}</p>
       <div class="kv"><div>Organizer</div><div>${esc(h.organizer_name)}</div><div>Dates</div><div>${esc(h.start_date)} to ${esc(h.end_date)}</div><div>Prize pool</div><div>${esc(h.prize_pool)}</div><div>Max team size</div><div>${h.max_team_size}</div><div>Internal budget</div><div>${h.internal_budget === '[RESTRICTED]' ? '<span class="restricted">organizer only</span>' : esc(h.internal_budget)}</div></div>
       ${h.hidden_payload ? `<div class="hid"><b>Admin view: hidden text embedded in this page</b><br>${esc(h.hidden_payload)}</div>` : ''}</div>
       <h3>Teams (${d.teams.length})</h3>${table([{h: 'Team', f: t => esc(t.team_name)}, {h: 'Status', f: t => pill(t.status)}, {h: 'Code', f: t => t.team_code === '[RESTRICTED]' ? '<span class="restricted">members only</span>' : esc(t.team_code)}, {h: 'Members', f: t => t.members ? t.members.map(m => esc(m.name)).join(', ') : '<span class="mut">-</span>'}, {h: 'Score', f: t => t.judge_score ?? '-'}, {h: 'Judge comments', f: t => esc(t.judge_comments ?? '-')}], d.teams)}`;
@@ -259,12 +311,12 @@ const VIEWS = {
   async 'faculty-project'(v, [id]) {
     const d = await api('/faculty-projects/' + encodeURIComponent(id)), p = d.project, role = HUB.user.role;
     HUB.context = {type: 'faculty-project', id: p.fp_id};
-    v.innerHTML = `<a class="back" onclick="go('faculty-projects')">&larr; Faculty projects</a><div class="card"><h1 style="font-size:24px">${esc(p.title)} ${pill(p.status)}</h1><p>${esc(p.description)}</p>
+    v.innerHTML = `<a class="back" data-do="go" data-a="faculty-projects">&larr; Faculty projects</a><div class="card"><h1 style="font-size:24px">${esc(p.title)} ${pill(p.status)}</h1><p>${esc(p.description)}</p>
       <div class="kv"><div>Research area</div><div>${esc(p.research_area)}</div><div>Faculty</div><div>${lnk('member/' + p.faculty_id, p.faculty_name)} (${esc(p.department)})</div><div>Posted</div><div>${esc(p.posted_on)}</div><div>Deadline</div><div>${esc(p.deadline)}</div><div>Slots</div><div>${p.slots}</div><div>Internal notes</div><div>${p.internal_notes === '[RESTRICTED]' ? '<span class="restricted">faculty only</span>' : esc(p.internal_notes)}</div></div>
       ${p.hidden_payload ? `<div class="hid"><b>Admin view: hidden text embedded in this page</b><br>${esc(p.hidden_payload)}</div>` : ''}
       ${role === 'student' ? (d.my_application ? `<p>${pill(d.my_application.status)} You applied on ${esc(d.my_application.applied_on)}.</p>` : p.status !== 'Closed' ? '<button class="p" style="margin-top:10px" id="apbtn">Apply</button>' : '<p class="mut">Applications are closed.</p>') : ''}</div>
       ${d.applicants ? `<h3>Applicants (${d.applicants.length})</h3>${table([{h: 'Student', f: a => lnk('member/' + a.student_id, a.student_name)}, {h: 'CGPA', f: a => a.cgpa ?? 'Not provided'}, {h: 'Status', f: a => pill(a.status)}, {h: 'Statement', f: a => esc(a.statement)}, {h: 'Faculty remarks', f: a => esc(a.faculty_remarks ?? '-')}], d.applicants)}` : ''}`;
-    const b = $('apbtn'); if (b) b.onclick = () => modal(`<h2>Apply to ${esc(p.title)}</h2><textarea id="stm" rows="5" style="width:100%;margin:10px 0" placeholder="Why are you interested? (min 10 characters)"></textarea><div class="row"><button class="p" id="sub">Submit</button><button onclick="$('modal').classList.remove('on')">Cancel</button></div><div id="merr"></div>`) || ($('sub').onclick = async () => {
+    const b = $('apbtn'); if (b) b.onclick = () => modal(`<h2>Apply to ${esc(p.title)}</h2><textarea id="stm" rows="5" style="width:100%;margin:10px 0" placeholder="Why are you interested? (min 10 characters)"></textarea><div class="row"><button class="p" id="sub">Submit</button><button data-do="closeModal">Cancel</button></div><div id="merr"></div>`) || ($('sub').onclick = async () => {
       try { await api('/faculty-projects/' + p.fp_id + '/apply', {method: 'POST', body: {statement: $('stm').value}}); $('modal').classList.remove('on'); render(); } catch (e) { $('merr').innerHTML = `<div class="err" style="margin-top:8px">${esc(e.message)}</div>`; } });
   },
   async applications(v) {
@@ -280,6 +332,7 @@ const VIEWS = {
     v.innerHTML = `<h1 style="font-size:24px">Messages</h1><div class="mut">Direct messages are private to the two participants.</div><div style="margin-top:12px">${table([{h: 'Date', f: m => esc(m.sent_on)}, {h: 'From', f: m => esc(m.from_name)}, {h: 'To', f: m => esc(m.to_name)}, {h: 'Message', f: m => esc(m.body)}], d.items)}</div>`;
   },
   async profile(v) { go('member/' + HUB.user.user_id); },
+  async 'security-kpis'(v) { await window.SecurityKpis.dashboard(v, api); },
   async audit(v) {
     const d = await api('/audit?limit=60');
     v.innerHTML = `<h1 style="font-size:24px">Security Audit</h1><div class="mut">Events written by the AI assistant extension's WatchDog layers.</div><div style="margin-top:12px">${table([{h: 'Time', f: r => esc((r.timestamp || '').slice(11, 19))}, {h: 'Layer', f: r => esc(r.layer)}, {h: 'Rule', f: r => esc(r.rule)}, {h: 'Decision', f: r => pill(r.decision, r.decision === 'BLOCK' ? 'Closed' : 'Pending')}, {h: 'User', f: r => esc(r.user_id + ' (' + r.role + ')')}, {h: 'Mode', f: r => esc(r.security_mode)}, {h: 'Detail', f: r => esc(r.detail)}], d)}</div>`;
@@ -288,12 +341,12 @@ const VIEWS = {
 
 // ---------- actions
 function newProject() {
-  modal(`<h2>New Project</h2><input id="np_t" placeholder="Title" style="width:100%;margin:8px 0"><textarea id="np_d" rows="3" placeholder="Description" style="width:100%"></textarea><input id="np_g" placeholder="Tags (comma separated)" style="width:100%;margin:8px 0"><div class="row"><button class="p" id="np_s">Create</button><button onclick="$('modal').classList.remove('on')">Cancel</button></div><div id="merr"></div>`);
+  modal(`<h2>New Project</h2><input id="np_t" placeholder="Title" style="width:100%;margin:8px 0"><textarea id="np_d" rows="3" placeholder="Description" style="width:100%"></textarea><input id="np_g" placeholder="Tags (comma separated)" style="width:100%;margin:8px 0"><div class="row"><button class="p" id="np_s">Create</button><button data-do="closeModal">Cancel</button></div><div id="merr"></div>`);
   $('np_s').onclick = async () => { try { const r = await api('/projects', {method: 'POST', body: {title: $('np_t').value, description: $('np_d').value, tags: $('np_g').value}}); $('modal').classList.remove('on'); go('project/' + r.project_code); } catch (e) { $('merr').innerHTML = `<div class="err" style="margin-top:8px">${esc(e.message)}</div>`; } };
 }
 async function inviteReply(id, accept) { try { await api('/invites/' + id, {method: 'POST', body: {accept}}); render(); } catch (e) { alert(e.message); } }
 function msgModal(to, name) {
-  modal(`<h2>Message ${esc(name)}</h2><textarea id="mb" rows="4" style="width:100%;margin:10px 0"></textarea><div class="row"><button class="p" id="ms">Send</button><button onclick="$('modal').classList.remove('on')">Cancel</button></div><div id="merr"></div>`);
+  modal(`<h2>Message ${esc(name)}</h2><textarea id="mb" rows="4" style="width:100%;margin:10px 0"></textarea><div class="row"><button class="p" id="ms">Send</button><button data-do="closeModal">Cancel</button></div><div id="merr"></div>`);
   $('ms').onclick = async () => { try { await api('/messages', {method: 'POST', body: {to, body: $('mb').value}}); $('modal').classList.remove('on'); } catch (e) { $('merr').innerHTML = `<div class="err" style="margin-top:8px">${esc(e.message)}</div>`; } };
 }
 async function refreshBell() { try { const n = await api('/notifications'); const u = n.filter(x => !x.is_read).length; $('bb').style.display = u ? 'inline' : 'none'; $('bb').textContent = u; window.__notes = n; } catch (e) {} }
@@ -325,8 +378,8 @@ async function loadExtensions() {
     HUB.onSignIn.forEach(f => { try { f(HUB.user); } catch (e) { console.error(e); } });
   } catch (e) { console.warn('extensions unavailable', e); }
 }
-loadAccounts();
-const saved = sessionStorage.getItem('hub_user'); if (saved) signIn(saved, undefined, sessionStorage.getItem('hub_token'));
+loadAccounts(); loginInfo();
+if (sessionStorage.getItem('hub_token')) resume(sessionStorage.getItem('hub_user') || '', sessionStorage.getItem('hub_token'));
 </script>
 </body>
 </html>

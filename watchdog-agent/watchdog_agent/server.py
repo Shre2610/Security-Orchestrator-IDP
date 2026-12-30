@@ -87,9 +87,45 @@ class SelfTest:
         threading.Thread(target=loop, daemon=True).start()
 
 
-def create_app(config: Config | None = None) -> FastAPI:
+def build_app(config: Config | None = None) -> FastAPI:
+    """Entry point for `serve`: pick the adapter from the settings' `source` and build the right app."""
+    from watchdog_agent import settings as settingsmod
     config = config or Config()
-    agent, kpis = config.build()
+    raw, base = settingsmod.load(config.lms_file)
+    source = settingsmod.source_of(raw)
+    if source == "sql":
+        return create_app(config)
+    if len(config.secret) < 32:
+        raise SettingsError("AGENT_SECRET is missing or shorter than 32 characters. Create one with: python -m watchdog_agent secret")
+    kpis = KpiStore(config.kpi_file, config.secret, raw.get("targets"))
+    from watchdog_agent import audit as audit_log
+    if source == "proxy":
+        from watchdog_agent import proxy
+        return proxy.make_app(raw, config.secret, base, kpis, audit_log)
+    if source == "rest":
+        from watchdog_agent import proxy
+        if not config.model:
+            raise SettingsError("LLM_MODEL is not set (needed for the 'rest' AI assistant).")
+        agent = Agent(proxy.RestLMS(raw, base), LLM(config.base_url, config.api_key, config.model), kpis)
+        return create_app(config, prebuilt=(agent, kpis))
+    # lti
+    from watchdog_agent import lti
+    app = FastAPI(title="WatchDog LTI 1.3 Connector", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
+    app.include_router(lti.make_router(raw, config.secret, kpis, audit_log, key_path=raw.get("lti", {}).get("key_path", "")))
+
+    @app.get("/health")
+    def health():
+        return {"status": "ok", "version": __version__, "mode": "lti"}
+
+    @app.get("/widget.js")
+    def widget():
+        return FileResponse(UI / "widget.js", media_type="text/javascript")
+    return app
+
+
+def create_app(config: Config | None = None, prebuilt: tuple | None = None) -> FastAPI:
+    config = config or Config()
+    agent, kpis = prebuilt if prebuilt is not None else config.build()
     lms, test = agent.lms, SelfTest(agent, kpis, config.secret)
     if config.every_hours > 0:
         test.repeat(config.every_hours)

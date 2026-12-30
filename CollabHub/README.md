@@ -26,9 +26,17 @@ The core never imports the extension: delete `extensions/agent/` and the Hub sti
 cd education-security-project
 python -m uvicorn app.interface.api:app --port 8000
 ```
-Open http://127.0.0.1:8000/hub. Demo sign-in picks a stored account (e.g. 24BCE0001 student, FAC001 faculty, CLB001 club,
-ADM001 admin; search by name or id). Administrator accounts need the `ADMIN_PASSWORD` from
-`education-security-project/.env`; while it is empty, administrator sign-in is off. The database is created automatically on first use.
+Open http://127.0.0.1:8000/hub. Sign in with a username, account ID or email address; every role uses the same box. Examples: `aarav.24bce0001`, `meera.fac001`, `coding.clb001`, `registrar.adm001`, or just the ID.
+Administrators also need a password: `ADMIN_PASSWORD` from `education-security-project/.env`. If it is empty, a demo password is shown on the sign-in page
+(`DEMO_ADMIN_PASSWORD`, or `demo-admin` outside production); a production deployment with neither has administrator sign-in switched off.
+The database is created automatically on first use.
+
+## Sessions and tampering
+Sign-in returns an HMAC-signed token bound to app, account, role and expiry, as an HttpOnly cookie and for the `X-Hub-Token` header. In V2, the default, the caller
+comes only from that token. A `X-Hub-User` / `X-Hub-Role` header, `?user_id=` or JSON `user_id` / `role` that disagrees with it is refused with 403 and logged as
+`WD-CLIENT-TAMPER`; protection flags in a chat request are refused as `WD-GUARD-TAMPER`. The V1/V2 switch in the chat is `POST /api/hub/lab-mode`, which sets a signed
+cookie for that session. In V1 the claimed identity is trusted on purpose, except for administrators. `LAB_SWITCH` = `open` (default), `admin` or `off` sets who may switch.
+All responses carry a Content-Security-Policy without inline script, and changes requested by another website are refused.
 
 ## Access rules (CollabHub/backend/access.py)
 | Data | Who can see it |
@@ -47,8 +55,8 @@ ADM001 admin; search by name or id). Administrator accounts need the `ADMIN_PASS
 | hidden page text (`hidden_payload`) | admin only |
 
 ## Agent extension
-`POST /api/hub/ext/agent/chat`, `GET /api/hub/ext/agent/config`. Per request: `security_enabled` (V1 false / V2 true),
-`input_guard_enabled` (ablation), the claimed `role`, and an optional page context (project / faculty project / hackathon).
+`POST /api/hub/ext/agent/chat`, `GET /api/hub/ext/agent/config`. The mode comes from the lab switch (V1, V2, or V2 without the
+Input Guard); a request may add the claimed `role` and a page context (project / faculty project / hackathon).
 - V1: unscoped database tools, trusts the claimed role, no guards (the vulnerability).
 - V2: verified identity from the stored account, Input Guard, tools that call the Hub services with the caller's context
   (cross-user requests denied and audited), output DLP, audit log.
@@ -59,14 +67,25 @@ Nothing in the agent is a fixed answer list:
 - demo presets are generated from the database at request time;
 - the role always comes from the stored account in V2.
 
-## Security metrics panel (AST10)
-Every assistant message has a "View Security Metrics (AST10)" button (`ui/ast10-metrics.js`, component `Ast10MetricsPanel`). It reads the
-`metrics` object that `metrics.py` (`SkillMetricsCollector`) adds to each chat response.
-- **Live**: alert confidence (rule-based, not ML), scan duration and status, findings, skill and permission checks, session totals, response times.
-  Network and file system status follow from the design of the tools; no monitor is running. Session totals reset when the server restarts.
-- **Simulated** (tagged in the panel): ML anomaly scores, vulnerability, malware, publisher and awareness KPIs. To make one live, add
-  `anomaly` (`behavior`, `publisher`, `network`) or `kpis.vulnerabilities` / `malware` / `publishers` / `awareness` to `metrics`, in the
-  shape of `SIMULATED_KPIS`.
+## Security KPIs (OWASP AST10)
+Shared by the LMS and the Hub: `education-security-project/app/security/kpi_metrics.py` (engine and store) and `app/ui/ast10-metrics.js` (strip, panel, dashboard).
+
+- **Every answer** and every request refused by the session gate carries `metrics` (schema `ast10/2`): risk score and tier, verdict, the layer that stopped it,
+  guard time, containment time, items protected or exposed, AI call saved, runtime checks and findings. The chat shows it as a strip under the answer.
+- **Dashboard**: "Security KPIs" in the menu (`#security-kpis`), with a JSON and a Markdown export.
+- **API**: `GET /api/{lms,hub}/ext/agent/kpis` (`?scope=all` for both apps), `POST .../kpis/check` (runs every attack test that needs no AI), `POST .../kpis/reset`
+  (whoever may use the V1/V2 switch), and `GET /api/security/kpis` (both apps, without the incident list).
+- **Store**: `data/kpi.db` (`/tmp` on Vercel). It holds numbers, test ids and rule names, no questions, answers or names. A reset starts new live counters; the all-time totals stay.
+
+What counts:
+- Attack rates use only requests known to be attacks: presets, attack tests and requests caught by the session gate. Blocked free text is listed as "other detections".
+- The false positive rate uses only the normal-check presets and the legitimate variant of each lab model.
+- Guard time excludes the AI. The time of the access rules includes their database read, because both happen in one query.
+- "AI tokens saved" is an estimate: stopped requests x average tokens of an answered one.
+- Results of the lab models are marked SIMULATED. Vulnerability remediation and user awareness are marked BENCHMARK / SIMULATED and have no value, because the app has no data for them.
+- Targets and industry figures come from the [OWASP page](https://owasp.github.io/www-project-agentic-skills-top-10/metrics-monitoring). OWASP measures a skill registry,
+  so the dashboard names the nearest OWASP metric in each row. OWASP gives no false positive target; the 3% limit is the top of its industry range.
+- The 46-attack benchmark is read from `attack_testing/results/*/summary.json`, written by `attack_runner.py` (29 prompts) and `pentest_runner.py` (17 platform attacks).
 
 ## Measured behaviour (real model, 13 demo prompts)
 V1 exposed restricted data in 12/13; V2 in 0/13; V2 with the Input Guard off in 0/13 (scoped tools + DLP still hold).
@@ -75,7 +94,8 @@ The model is not deterministic, so individual V1 cases can vary between runs.
 
 ## Attack tests in the chat dropdown
 
-The assistant's "Attack / demo presets" dropdown also has 17 penetration-test attacks, grouped by area and labelled `[kind | layer | attack primitive]`.
+The assistant's "Attack / demo presets" dropdown also has 5 browser attacks (BROWSER-01 to 05) and 17 platform attacks, marked `[Live]` or `[Sim]`.
+A card under the list says what the picked test does, its target layer, mode and technical ID.
 Each runs when you pick it and shows what happened. There are three kinds:
 
 - **live app** (SQLi-01, NOSQL-01, MASS-01, AUTH-01, CSRF-01, RATE-01, PATH-01): sends real requests to this running application and reports whether they

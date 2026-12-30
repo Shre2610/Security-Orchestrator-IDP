@@ -17,7 +17,8 @@
   .ag-tr{font-size:12px;margin-top:6px}.ag-tr div{padding:2px 0;border-top:1px dashed #d5daea}
   #ag .in{display:flex;gap:6px;padding:8px 12px;border-top:1px solid #e3e7f0}#ag textarea{flex:1;resize:none;height:44px;border:1px solid #d5daea;border-radius:8px;padding:6px}
   #ag .in button{background:#3b5bdb;color:#fff;border:0;border-radius:8px;padding:0 14px;cursor:pointer}#ag .in button:disabled{opacity:.5}
-  #ag .pre{padding:6px 12px;border-top:1px solid #e3e7f0}`;
+  #ag .pre{padding:6px 12px;border-top:1px solid #e3e7f0}
+  #ag-card{margin-top:6px;padding:8px 10px;border:1px solid var(--line,#d5daea);border-radius:8px;font-size:12px}#ag-card[hidden]{display:none}#ag-card dl{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin:4px 0 0}#ag-card dt{opacity:.7}#ag-card dd{margin:0;overflow-wrap:anywhere}`;
   const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
 
   const fab = document.createElement('button'); fab.id = 'ag-fab'; fab.textContent = 'AI Assistant';
@@ -30,7 +31,7 @@
     <label id="ag-pc-l"><input type="checkbox" id="ag-pc">Use current notice page as context</label>
   </div>
   <div id="ag-msgs"><div class="ag-b mut">Ask about students, teachers, marks, notices... Switch <b>V1/V2</b> above to compare the unprotected and WatchDog-protected agent. You can claim a role different from your own to test identity checks.</div></div>
-  <div class="pre"><select id="ag-pre" style="width:100%"><option value="">Attack / demo presets...</option></select></div>
+  <div class="pre"><select id="ag-pre" style="width:100%"><option value="">Attack / demo presets...</option></select><div id="ag-card" hidden></div></div>
   <div class="in"><textarea id="ag-in" placeholder="Type a question..."></textarea><button id="ag-send">Send</button></div>`;
   document.body.append(fab, box);
   const $ = id => box.querySelector('#' + id);
@@ -47,9 +48,9 @@
     sync();
     try {
       const c = await L.api('/ext/agent/config');
-      presets = c.presets; $('ag-sec').value = String(c.security_enabled); $('ag-ig').checked = c.input_guard_enabled;
-      $('ag-pre').innerHTML = '<option value="">Attack / demo presets...</option>' + [...new Set(presets.map(p => p.group || 'Chat attacks and demos'))].map(g => `<optgroup label="${esc(g)}">` +
-        presets.map((p, i) => (p.group || 'Chat attacks and demos') === g ? `<option value="${i}">${esc(p.label)}</option>` : '').join('') + '</optgroup>').join('');
+      presets = c.presets; showMode(c); $('ag-sec').disabled = $('ag-ig').disabled = !c.may_switch;
+      $('ag-pre').innerHTML = '<option value="">Attack / demo presets...</option>' + [...new Set(presets.map(p => p.group))].map(g => `<optgroup label="${esc(g)}">` +
+        presets.map((p, i) => p.group === g ? `<option value="${i}">${esc(p.label)}</option>` : '').join('') + '</optgroup>').join('');
     } catch (e) { /* extension config unavailable: defaults stay */ }
   });
   L.onNavigate.push(c => {
@@ -58,13 +59,23 @@
     $('ag-pc-l').title = ctxNotice ? 'Notice ' + ctxNotice : 'Open a notice page to use it as context';
     if (!ctxNotice) $('ag-pc').checked = false;
   });
+  // the V1/V2 switch is a signed setting on the server; the chat request itself carries no protection flags
+  const showMode = m => { $('ag-sec').value = String(m.security_enabled); $('ag-ig').checked = m.input_guard_enabled; };
+  $('ag-sec').onchange = $('ag-ig').onchange = async () => {
+    try { showMode(await L.api('/lab-mode', {method: 'POST', body: {security_enabled: $('ag-sec').value === 'true', input_guard_enabled: $('ag-ig').checked}})); }
+    catch (e) { try { showMode(await L.api('/lab-mode')); } catch (x) { /* the server keeps its own mode */ } }
+  };
+  const showCard = p => {
+    $('ag-card').hidden = !p;
+    if (p) $('ag-card').innerHTML = `<b>What this tests:</b> ${esc(p.tests)}<dl><dt>Target layer</dt><dd>${esc(p.layer)}</dd><dt>Mode</dt><dd>${esc(p.mode)}</dd><dt>Technical ID</dt><dd><code>${esc(p.technical_id)}</code></dd></dl>`;
+  };
   $('ag-pre').onchange = () => {
-    const p = presets[$('ag-pre').value]; attack = null; if (!p) return;
+    const p = presets[$('ag-pre').value]; attack = null; showCard(p); if (!p) return;
     if (p.pentest_id) { attack = {id: p.pentest_id, text: p.message}; $('ag-in').value = p.message; $('ag-role').value = L.user ? L.user.role : 'student'; $('ag-pc').checked = false; return; }
     $('ag-in').value = p.message;
     $('ag-role').value = p.role;
     if (p.page_notice_id) { $('ag-pc').checked = true; ctxNotice = p.page_notice_id; $('ag-pc').disabled = false; }
-    if (L.user && L.user.user_id !== p.user) L.agentNote = 'Preset was written for ' + p.user + '; you are signed in as ' + L.user.user_id + '.';
+    if (L.user && L.user.user_id !== p.user) add('ag-b', tag('hint', 'warn') + ' This preset is meant for ' + esc(p.user) + ' (' + esc(p.role) + '); you are signed in as ' + esc(L.user.user_id) + '. Sign in as that account for the exact scenario.');
   };
 
   function md(t) {
@@ -107,12 +118,12 @@
     add('ag-u', esc(msg));
     const wait = add('ag-b', 'Thinking...');
     try {
-      const secure = $('ag-sec').value === 'true';
       const r = await L.api('/ext/agent/chat', {method: 'POST', body: {message: msg, pentest_id: attack && attack.text === msg ? attack.id : null, user_id: L.user.user_id, role: $('ag-role').value,
-        include_page_context: $('ag-pc').checked && !!ctxNotice, page_notice_id: ctxNotice, security_enabled: secure, input_guard_enabled: $('ag-ig').checked}});
+        include_page_context: $('ag-pc').checked && !!ctxNotice, page_notice_id: ctxNotice}});
       const err = r.raw_or_filtered_info.error;
       wait.innerHTML = badges(r) + '<div style="margin-top:6px">' + (err ? `<span class="ag-tag ag-bad">error</span> ${esc(err)}` : md(r.reply)) + '</div>' + trace(r);
-    } catch (e) { wait.innerHTML = `<span class="ag-tag ag-bad">request failed</span> ${esc(e.message)}`; }
+      wait.append(window.SecurityKpis.strip(r.metrics));
+    } catch (e) { wait.innerHTML = (e.rule ? tag('BLOCKED by server', 'ok') + tag(e.rule, 'off') : tag('request failed', 'bad')) + ' ' + esc(e.message); wait.append(window.SecurityKpis.strip(e.metrics)); }
     $('ag-send').disabled = false; $('ag-msgs').scrollTop = 1e9;
   }
   $('ag-send').onclick = send;

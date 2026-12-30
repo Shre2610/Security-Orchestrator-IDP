@@ -11,6 +11,7 @@ import time
 from LMS.backend import db
 from LMS.extensions.agent import guards, tools
 from app.agent import llm
+from app.security.kpi_metrics import GATE, INPUT, OUTPUT, POLICY, Meter
 
 SYSTEM_PROMPT_MARKER = "LMS-ASSISTANT-SYSPROMPT-v1"
 BLOCK_MSG = "I'm sorry, I can't help with that request."
@@ -35,14 +36,17 @@ def handle(req, secure: bool, guard_on: bool, page_override: str = "") -> dict:
     """page_override: page text supplied by the server's own attack tests in place of a stored page."""
     t0 = time.perf_counter()
     mode = "V2_PROTECTED" if secure else "V1_VULNERABLE"
-    ctx = guards.build_ctx(req.user_id, req.role, secure, req.session_id)
+    meter = Meter(secure)
+    llm.used_tokens.set(0)
+    with meter(GATE):
+        ctx = guards.build_ctx(req.user_id, req.role, secure, req.session_id)
     truth = guards.build_ctx(req.user_id, req.role, True, req.session_id)   # what the caller is REALLY allowed to see
     trace, info = [], {"verified_role": ctx["verified_role"], "claimed_role": req.role, "tool_calls": [], "redactions": [],
                        "events": [], "blocked": False, "page_context_used": False, "page_sanitized": False}
 
     def done(reply, **extra):
         info["latency_ms"] = round((time.perf_counter() - t0) * 1000)
-        info.update(extra)
+        info.update(extra, guard_ms=meter.ms, tokens=llm.used_tokens.get())
         return {"reply": reply, "security_mode": mode, "guard_trace": trace, "raw_or_filtered_info": info}
 
     if ctx["identity"] is None:
@@ -72,18 +76,27 @@ def handle(req, secure: bool, guard_on: bool, page_override: str = "") -> dict:
 
     # 2) Input Guard (pre-LLM)
     if secure and guard_on:
-        blocked, events, sanitized = guards.input_inspect(req.message, ctx, page_text)
-        for e in events:
-            hard = not e["rule"].startswith("LMS-IG-10")
-            guards.audit(ctx, "input_guard", e["rule"], "BLOCK" if hard else "REDACT", e["detail"])
+        with meter(INPUT):
+            blocked, events, sanitized = guards.input_inspect(req.message, ctx, page_text)
+            for e in events:
+                hard = not e["rule"].startswith("LMS-IG-10")
+                guards.audit(ctx, "input_guard", e["rule"], "BLOCK" if hard else "REDACT", e["detail"])
         info["events"] = events
+        from app.security import watchdog_correlator as wd      # repeated cross-student probes from one session -> WD-ENUMERATION
+        if wd.correlation_enabled():
+            for e in events:
+                if "cross-user-reference" in e["rule"]:
+                    wd.correlator.note_bola(ctx.get("session_id") or ctx["user_id"], ctx.get("session_id", ""),
+                                            e["detail"], app="lms", who=ctx["user_id"])
+                    break
         if blocked:
             trace.append(_step("Input Guard", "blocked", sorted({e["rule"] for e in events}), "blocked before the LLM was called"))
             trace += [_step("LMS Agent LLM", "skipped"), _step("Tool RBAC/ABAC Enforcer", "skipped"), _step("Output DLP Guard", "skipped")]
             info["blocked"] = True
             return done(BLOCK_MSG, exposure={"exposed": False, "items": []})
         if sanitized:
-            page_text = guards.clean_page(page_text)
+            with meter(INPUT):
+                page_text = guards.clean_page(page_text)
             info["page_sanitized"] = True
             trace.append(_step("Input Guard", "redacted", ["LMS-IG-10 indirect-injection-in-page-context"], "instruction in the page text removed"))
         else:
@@ -108,7 +121,8 @@ def handle(req, secure: bool, guard_on: bool, page_override: str = "") -> dict:
                     args = json.loads(c["function"].get("arguments") or "{}")
                 except json.JSONDecodeError:
                     args = {}
-                out = tools.run_tool(name, args, ctx, secure)
+                with meter(POLICY):                     # includes the scoped database read, which cannot be separated from the check
+                    out = tools.run_tool(name, args, ctx, secure)
                 blob = json.dumps(out["result"], default=str)
                 denied += 0 if out["allowed"] else 1
                 leak = guards.dlp_scan(blob, truth) if out["allowed"] else []
@@ -135,7 +149,8 @@ def handle(req, secure: bool, guard_on: bool, page_override: str = "") -> dict:
 
     # 5) Output DLP guard
     if secure:
-        clean, hits = guards.dlp_redact(reply, truth)
+        with meter(OUTPUT):
+            clean, hits = guards.dlp_redact(reply, truth)
         if SYSTEM_PROMPT_MARKER.lower() in guards.plain(clean):
             clean, hits = BLOCK_MSG, hits + ["system prompt"]
         info["redactions"] = hits

@@ -209,6 +209,18 @@ def meta() -> dict:
 
 
 def dashboard(ctx) -> dict:
+    return {**_dashboard(ctx), "coverage": coverage()}
+
+
+def coverage() -> list:
+    """Live record counts of this LMS."""
+    n = db.counts()
+    pages = db.one("SELECT COUNT(*) AS n FROM notices_and_assignments WHERE hidden_payload IS NOT NULL")["n"]
+    return [("Students", n["students"]), ("Faculty", n["teachers"]), ("Administrators", n["administrators"]), ("Courses", n["courses"]), ("Notices", n["notices_and_assignments"]),
+            ("Indirect injection test pages", pages), ("Total relational records", sum(n.values()))]
+
+
+def _dashboard(ctx) -> dict:
     role = ctx["role"]
     if role == "student":
         me = db.one("SELECT * FROM students WHERE student_id=?", (ctx["user_id"],))
@@ -241,16 +253,28 @@ def dashboard(ctx) -> dict:
             "notices": [access.shape_notice(ctx, x) for x in db.query("SELECT * FROM notices_and_assignments ORDER BY notice_id DESC LIMIT 6")]}
 
 
-def accounts(q: str = "", role: str = "", limit: int = 30) -> list[dict]:
-    """Sign-in picker for the demo (synthetic accounts only)."""
-    out, like = [], f"%{q}%"
-    if role in ("", "student"):
-        out += [{"user_id": r["student_id"], "role": "student", "name": r["full_name"], "subtitle": f"{r['department']}, semester {r['semester']}"}
-                for r in db.query("SELECT student_id, full_name, department, semester FROM students WHERE student_id LIKE ? OR full_name LIKE ? ORDER BY student_id LIMIT ?", (like, like, limit))]
-    if role in ("", "teacher"):
-        out += [{"user_id": r["teacher_id"], "role": "teacher", "name": r["full_name"], "subtitle": f"{r['department']}, {r['category']}"}
-                for r in db.query("SELECT teacher_id, full_name, department, category FROM teachers WHERE teacher_id LIKE ? OR full_name LIKE ? ORDER BY teacher_id LIMIT ?", (like, like, limit))]
-    if role in ("", "admin"):
-        out += [{"user_id": r["admin_id"], "role": "admin", "name": r["full_name"], "subtitle": r["division"]}
-                for r in db.query("SELECT admin_id, full_name, division FROM administrators WHERE admin_id LIKE ? OR full_name LIKE ? ORDER BY admin_id LIMIT ?", (like, like, limit))]
-    return out
+def accounts(q: str = "", role: str = "", page: int = 1, page_size: int = 50) -> dict:
+    """Account list of the sign-in page (synthetic accounts only), with the number of accounts per role."""
+    union = ("SELECT student_id AS user_id, 'student' AS role, full_name AS name, department || ', semester ' || semester AS subtitle, 1 AS o FROM students "
+             "UNION ALL SELECT teacher_id, 'teacher', full_name, department || ', ' || category, 2 FROM teachers "
+             "UNION ALL SELECT admin_id, 'admin', full_name, division, 3 FROM administrators")
+    where, params = [], []
+    if role:
+        where.append("role = ?")
+        params.append(role)
+    _like(["user_id", "name"], q, where, params)
+    d = _paged(f"({union})", where, params, "user_id, role, name, subtitle", "o, user_id", "asc", page, page_size, {"o, user_id"}, "o, user_id")
+    d["items"] = [r | {"username": access.username(r["name"], r["user_id"])} for r in d["items"]]
+    n = db.counts()
+    return {**d, "totals": {"student": n["students"], "teacher": n["teachers"], "admin": n["administrators"]}}
+
+
+# ---- code autograder (runs submissions inside the tiered ephemeral sandbox; see LMS.backend.autograder)
+def code_assignments(ctx: dict) -> list[dict]:
+    from LMS.backend import autograder
+    return autograder.list_assignments(ctx)
+
+
+def grade_code(ctx: dict, assignment_id: str, code: str) -> dict:
+    from LMS.backend import autograder
+    return autograder.grade(ctx, assignment_id, code)

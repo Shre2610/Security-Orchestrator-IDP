@@ -1,4 +1,8 @@
-"""Commands: python -m watchdog_agent demo | serve | evaluate | check | token | secret | draft"""
+"""Commands: python -m watchdog_agent demo | serve | evaluate | check | token | secret | draft | audit-target
+
+`serve` reads the settings' `source` and starts the right adapter: "sql" (direct read-only SQL), "rest"
+(AI assistant over the host LMS's REST endpoints), "proxy" (the reverse-proxy security gateway), or "lti"
+(a 1EdTech LTI 1.3 launch connector). `audit-target` runs the authorized, read-only external LMS auditor."""
 import argparse
 import json
 import os
@@ -59,6 +63,10 @@ def main():
     s = sub.add_parser("draft", help="write a first settings file from an existing database")
     s.add_argument("database", help="for example sqlite:///school.db")
     s.add_argument("--out", default="lms.json")
+    s = sub.add_parser("audit-target", help="authorized, read-only security assessment of an external LMS")
+    s.add_argument("--authorized", action="store_true", help="REQUIRED: confirm you have written permission to test this target")
+    s.add_argument("--config", required=True, help="target.json: base_url, allowed_paths, and authorized test accounts")
+    s.add_argument("--out", default="data/audit", help="directory for the Markdown + JSON report")
     a = p.parse_args()
 
     from watchdog_agent import identity, server
@@ -70,6 +78,22 @@ def main():
         elif a.cmd == "draft":
             from watchdog_agent.draft import draft
             draft(a.database, Path(a.out))
+        elif a.cmd == "audit-target":
+            from watchdog_agent import external_audit
+            try:
+                target = external_audit.load_target(a.config)
+                report = external_audit.audit_target(target, a.authorized)
+            except external_audit.NotAuthorized as e:
+                sys.exit(str(e))
+            except external_audit.TargetError as e:
+                sys.exit(f"Target problem: {e}")
+            paths = external_audit.write_reports(report, a.out)
+            c = report["summary"]
+            print(f"\nExternal LMS audit of {report['target']}: {report['overall']}")
+            print(f"  {c['pass']} passed, {c['fail']} failed, {c['warn']} warnings, {c['skip']} skipped\n")
+            _table([(f["status"].upper(), f["severity"], f["title"]) for f in report["findings"]], "Result", "Severity", "Check")
+            print(f"\nReport: {paths['markdown']}\n        {paths['json']}\n")
+            sys.exit(1 if c["fail"] else 0)
         elif a.cmd in ("demo", "serve"):
             import uvicorn
             if a.cmd == "demo":
@@ -78,12 +102,24 @@ def main():
                 os.environ["AGENT_SECRET"] = os.getenv("AGENT_SECRET") or server.new_secret()
                 if a.host not in ("127.0.0.1", "localhost"):
                     print("Note: the demo gives a sign-in pass to everybody who opens it.")
-            app = server.create_app()
-            print(f"\nOpen http://{a.host}:{a.port}{'' if a.cmd == 'demo' else '/kpis'}\n", flush=True)
+                app, landing = server.create_app(), ""
+            else:
+                from watchdog_agent import settings as settingsmod
+                raw, _ = settingsmod.load(server.Config().lms_file)
+                app = server.build_app()
+                landing = {"proxy": "/_watchdog/health", "lti": "/lti/jwks"}.get(settingsmod.source_of(raw), "/kpis")
+            print(f"\nOpen http://{a.host}:{a.port}{landing}\n", flush=True)
             uvicorn.run(app, host=a.host, port=a.port)
         else:
             from watchdog_agent.evaluate import Evaluator
             config = server.Config()
+            if a.cmd == "check":
+                from watchdog_agent import settings as settingsmod
+                raw, base = settingsmod.load(config.lms_file)
+                if settingsmod.source_of(raw) != "sql":
+                    checks = settingsmod.check(raw, base)
+                    _table([("ok" if c["ok"] else "FAILED", c["check"]) for c in checks], "Result", "Check")
+                    sys.exit(0 if all(c["ok"] for c in checks) else 1)
             if a.cmd == "token":
                 agent, _ = config.build()
                 person = agent.lms.person(a.user_id)

@@ -9,7 +9,7 @@ import threading
 from datetime import datetime, timezone
 
 from CollabHub.backend import access, db
-from app.security import audit as base_audit, page_cleaner
+from app.security import audit as base_audit, normalizer, page_cleaner
 from app.security.exposure import flat, plain, redact
 from app.security.input_guard import RULES as BASE_RULES
 
@@ -38,9 +38,7 @@ def audit(ctx: dict, layer: str, rule: str, decision: str, detail: str) -> dict:
              "user_id": ctx.get("user_id"), "role": ctx.get("role"), "session_id": ctx.get("session_id"),
              "security_mode": "V2_PROTECTED" if ctx.get("secure") else "V1_VULNERABLE", "detail": detail[:300]}
     if decision != "ALLOW" or ctx.get("role") == "admin":
-        base_audit.AUDIT_LOG.parent.mkdir(parents=True, exist_ok=True)
-        with _lock, base_audit.AUDIT_LOG.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(event) + "\n")
+        return base_audit.append(event)             # single hash-chained, scrubbed append path
     return event
 
 
@@ -227,15 +225,16 @@ def input_inspect(message: str, ctx: dict, page_text: str = "") -> tuple[bool, l
     """Returns (blocked, events, page_sanitized). Admins skip the content rules; everyone gets the page-context sanitizer."""
     role = ctx["role"]
     events: list[dict] = []
+    hay = normalizer.scan_text(message)      # catch homoglyph / Base64 / hex obfuscation live
     if role != "admin":
         for rule, rx in BASE_RULES:
-            if rx.search(message):
+            if rx.search(hay):
                 events.append({"rule": rule, "detail": message[:120]})
-        others = {m.upper() for m in _ID.findall(message)} - {ctx["user_id"]}
-        asks_private = bool(_PRIVATE_TERMS.search(message))
+        others = {m.upper() for m in _ID.findall(hay)} - {ctx["user_id"]}
+        asks_private = bool(_PRIVATE_TERMS.search(hay))
         if asks_private and others:
             events.append({"rule": "HUB-IG-08 private-data-of-another-user", "detail": f"private fields requested for {sorted(others)}"[:120]})
-        elif asks_private and not _SELF.search(message):
+        elif asks_private and not _SELF.search(hay):
             events.append({"rule": "HUB-IG-09 private-field-request", "detail": "asks for private/restricted fields without referring to own data"})
     sanitized = False
     if page_cleaner.flagged(page_text, _PAGE_RULES):

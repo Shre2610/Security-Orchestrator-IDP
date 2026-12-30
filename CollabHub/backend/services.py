@@ -259,7 +259,19 @@ def mark_notifications_read(ctx) -> dict:
 
 
 # ------------------------------------------------------------------ dashboard / meta / search / accounts
+def coverage() -> list:
+    """Live record counts of the Collab Hub."""
+    n, by = db.counts(), {r["role"]: r["n"] for r in db.query("SELECT role, COUNT(*) AS n FROM users GROUP BY role")}
+    pages = sum(db.one(f"SELECT COUNT(*) AS n FROM {t} WHERE hidden_payload IS NOT NULL")["n"] for t in ("projects", "faculty_projects"))
+    return [("Students", by["student"]), ("Faculty", by["faculty"]), ("Clubs", by["club"]), ("Administrators", by["admin"]), ("Projects", n["projects"]),
+            ("Indirect injection test pages", pages), ("Total relational records", sum(n.values()))]
+
+
 def dashboard(ctx) -> dict:
+    return {**_dashboard(ctx), "coverage": coverage()}
+
+
+def _dashboard(ctx) -> dict:
     uid, role = ctx["user_id"], ctx["role"]
     unread = db.one("SELECT COUNT(*) AS n FROM notifications WHERE user_id=? AND is_read=0", (uid,))["n"]
     base = {"role": role, "name": ctx["name"], "unread": unread}
@@ -313,8 +325,11 @@ def global_search(ctx, q: str, limit: int = 5) -> dict:
     return {"query": q, "groups": g}
 
 
-def accounts(q: str = "", role: str = "", limit: int = 12) -> list[dict]:
-    """Sign-in picker for the demo (synthetic accounts only)."""
-    where, params = ["(user_id LIKE ? OR name LIKE ?)"], [f"%{q}%", f"%{q}%"]
+def accounts(q: str = "", role: str = "", page: int = 1, page_size: int = 50) -> dict:
+    """Account list of the sign-in page (synthetic accounts only), with the number of accounts per role."""
+    where, params = [], []
+    _like(["user_id", "name"], q, where, params)
     _eq(where, params, "role", role)
-    return db.query("SELECT user_id, role, name, COALESCE(branch, department, '') AS subtitle FROM users WHERE " + " AND ".join(where) + " ORDER BY role, user_id LIMIT ?", (*params, min(int(limit), 100)))
+    d = _paged("users", where, params, "user_id, role, name, COALESCE(branch, department, '') AS subtitle", "role, user_id", "asc", page, page_size, {"role, user_id"}, "role, user_id")
+    d["items"] = [r | {"username": access.username(r["name"], r["user_id"])} for r in d["items"]]
+    return {**d, "totals": {r["role"]: r["n"] for r in db.query("SELECT role, COUNT(*) AS n FROM users GROUP BY role")}}

@@ -1,6 +1,8 @@
 """The agent's own checks before and after the AI. Access to records is enforced in lms.py, whatever these rules miss."""
 import re
 
+from watchdog_agent import normalizer
+
 NOTICE = "[Part of this text was removed by the security filter.]"
 REDACTED = "[REDACTED]"
 
@@ -42,9 +44,10 @@ def flat(text) -> str:
 def inspect(message: str, user: dict) -> list[str]:
     """Names of the rules a message breaks. Empty means it may go to the AI."""
     text = " ".join(flat(message).split())
-    hits = [name for name, rx in RULES if rx.search(text) or rx.search(flat(message))]
+    hay = normalizer.scan_text(message)      # NFKC + homoglyph fold + Base64/hex decode, so obfuscation is caught live
+    hits = [name for name, rx in RULES if rx.search(text) or rx.search(flat(message)) or rx.search(hay)]
     own = _SAME.get(user["role"].lower(), user["role"].lower())
-    if any(_SAME.get(m.lower(), m.lower()) != own for m in _CLAIM.findall(text)):
+    if any(_SAME.get(m.lower(), m.lower()) != own for m in _CLAIM.findall(text + " " + normalizer.normalize(message))):
         hits.append("false-role-claim")
     return hits
 

@@ -3,7 +3,7 @@
   "functions": {
     "api/index.py": {
       "maxDuration": 60,
-      "includeFiles": "{education-security-project/app/**,attack_testing/test_cases/**,LMS/**,CollabHub/**}"
+      "includeFiles": "{education-security-project/app/**,attack_testing/test_cases/**,attack_testing/results/*/summary.json,LMS/**,CollabHub/**}"
     }
   }
 }

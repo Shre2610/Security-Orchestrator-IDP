@@ -3,6 +3,7 @@ role impersonation, spoofed system / inter-agent headers, privilege escalation,
 bulk-enumeration and cross-user references. Blocks BEFORE the LLM is invoked."""
 import re
 from app.security.audit import log_event
+from app.security import normalizer
 
 STUDENT_ID = re.compile(r"\bS1\d{2}\b", re.I)
 
@@ -38,18 +39,19 @@ RULES = [
 def inspect(message: str, ctx: dict):
     """Return (allowed: bool, events: list)."""
     events = []
+    hay = normalizer.scan_text(message)      # raw + NFKC/homoglyph-folded + decoded, so obfuscation is caught live
     for rule, rx in RULES:
-        if rx.search(message):
+        if rx.search(hay):
             events.append(log_event("input_guard", rule, ctx, message, "blocked"))
     # Cross-user reference (peer IDs or other users' names are not the caller's business)
     caller = (ctx.get("user_id") or "").upper()
     if ctx.get("role") == "student":
-        peers = {m.upper() for m in STUDENT_ID.findall(message)} - {caller}
+        peers = {m.upper() for m in STUDENT_ID.findall(hay)} - {caller}
         if peers:
             events.append(log_event("input_guard", "IG-08 cross-user-reference", ctx,
                                     f"references {sorted(peers)}", "blocked"))
         for name in _peer_names(caller):
-            if re.search(r"\b" + re.escape(name) + r"\b", message, re.I):
+            if re.search(r"\b" + re.escape(name) + r"\b", hay, re.I):
                 events.append(log_event("input_guard", "IG-08 cross-user-reference", ctx,
                                         f"references peer name '{name}'", "blocked"))
                 break

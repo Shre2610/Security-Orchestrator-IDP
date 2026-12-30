@@ -43,14 +43,23 @@ tbody tr:hover{background:#f8f9fd}tr.click{cursor:pointer}
 .back{margin-bottom:10px;display:inline-block}
 .cols{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:900px){.cols{grid-template-columns:1fr}#side{width:140px}}
 .acc{display:flex;justify-content:space-between;padding:8px 10px;border-bottom:1px solid var(--line);cursor:pointer}.acc:hover{background:var(--pri2)}
+#tamper{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:100;width:min(640px,94vw);display:flex;gap:12px;justify-content:space-between;align-items:center;background:#8f1c1c;color:#fff;padding:12px 16px;border-radius:10px;box-shadow:0 10px 30px #0006}#tamper[hidden],#apw[hidden]{display:none}#tamper button{background:#fff;color:#8f1c1c;border:0;flex:none}
+.tcode{font:12px ui-monospace,Consolas,monospace;border:1px solid #fff9;border-radius:5px;padding:0 5px;white-space:nowrap}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}.tabs button.on{background:var(--pri);color:#fff;border-color:var(--pri)}
 </style>
 </head>
 <body>
+<div id="tamper" role="alert" hidden></div>
 <div id="login"><div class="card">
   <h1>EduGuard LMS</h1><div class="mut" style="margin-bottom:12px">Demo sign-in with synthetic accounts. The role is taken from the stored account, never from the client.</div>
-  <div class="row" style="margin-bottom:8px"><input id="aq" placeholder="Search accounts by name or id..." style="flex:1;min-width:200px">
-    <select id="ar"><option value="">All roles</option><option value="student">Students</option><option value="teacher">Teachers</option><option value="admin">Administrators</option></select></div>
-  <div id="alist" class="tw"></div><div id="lerr"></div><form id="apw" style="display:none;gap:8px;margin-top:8px"><input id="apwi" type="password" placeholder="Administrator password" autocomplete="current-password" style="flex:1"><button>Sign in</button></form>
+  <form id="slog"><label for="sun" style="font-weight:600">Sign in with Username or ID (All Roles)</label>
+    <div class="row" style="margin-top:6px;flex-wrap:nowrap"><input id="sun" placeholder="alice.s101, T201 or an email address" autocomplete="username" autocapitalize="none" spellcheck="false" required style="flex:1;min-width:0"><button class="p">Sign in</button></div>
+    <div id="apw" hidden style="margin-top:8px"><input id="apwi" type="password" placeholder="Administrator password" aria-label="Administrator password" autocomplete="current-password" style="width:100%"></div></form>
+  <div id="ainfo" class="mut" style="font-size:12px;margin-top:6px"></div><div id="lerr"></div>
+  <h3>All accounts</h3>
+  <div class="tabs" id="rtabs" style="margin-bottom:8px"></div>
+  <input id="aq" placeholder="Search accounts by name or ID..." aria-label="Search accounts" style="width:100%;margin-bottom:8px">
+  <div id="alist" class="tw" style="max-height:45vh"></div><div class="pg" id="apg"></div>
 </div></div>
 
 <div id="app">
@@ -62,6 +71,7 @@ tbody tr:hover{background:#f8f9fd}tr.click{cursor:pointer}
   </div>
 </div>
 
+<script src="/assets/ast10-metrics.js"></script>
 <script>
 const API_BASE = location.protocol.startsWith('http') ? '' : 'http://127.0.0.1:8000';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -74,14 +84,19 @@ window.LMS = {
   context: null,         // {type, id, notice_id?} describing what the user is looking at
   esc, $,
   async api(path, opts = {}) {
-    const h = Object.assign({'X-LMS-User': this.user ? this.user.user_id : ''}, opts.headers || {});
+    const u = this.user || {}, h = Object.assign({'X-LMS-User': u.user_id || '', 'X-LMS-Role': u.role || ''}, opts.headers || {});
     if (this.token) h['X-LMS-Token'] = this.token;
     if (opts.body && typeof opts.body !== 'string') { opts.body = JSON.stringify(opts.body); h['Content-Type'] = 'application/json'; }
     let r;
     try { r = await fetch(API_BASE + '/api/lms' + path, Object.assign({}, opts, {headers: h})); }
     catch (e) { throw new Error('Cannot reach the server. Is it running at ' + (API_BASE || location.origin) + '?'); }
     const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d.detail || ('HTTP ' + r.status));
+    if (!r.ok) {
+      const rule = r.headers.get('X-Watchdog'), text = typeof d.detail === 'string' ? d.detail : 'HTTP ' + r.status;
+      if (rule) tamperBanner(text, rule);
+      if (r.status === 401 && this.user && this.user.role) endSession(text);
+      throw Object.assign(new Error(text), {rule, metrics: d.metrics});
+    }
     return d;
   },
   onSignIn: [], onNavigate: []
@@ -89,54 +104,89 @@ window.LMS = {
 const api = (p, o) => LMS.api(p, o);
 const qs = o => Object.entries(o).filter(([, v]) => v !== '' && v != null).map(([k, v]) => encodeURIComponent(k) + '=' + encodeURIComponent(v)).join('&');
 
-// ---- sign in
+// ---- sign in (every role: username, account id or email; administrators also need a password)
+let PICK = {role: 'student', page: 1};
 async function loadAccounts() {
   try {
-    const a = await api('/accounts?' + qs({q: $('aq').value, role: $('ar').value, limit: 12}));
-    $('alist').innerHTML = a.map(x => `<div class="acc" data-id="${esc(x.user_id)}"><span><b>${esc(x.name)}</b> <span class="mut">${esc(x.user_id)} - ${esc(x.subtitle)}</span></span><span class="pill ${x.role}">${x.role}</span></div>`).join('') || '<div class="acc mut">No accounts</div>';
-    $('lerr').innerHTML = '';
-  } catch (e) { $('lerr').innerHTML = `<div class="err" style="margin-top:8px">${esc(e.message)}</div>`; }
+    const d = await api('/accounts?' + qs({q: $('aq').value, role: PICK.role, page: PICK.page, page_size: 50}));
+    $('rtabs').innerHTML = ROLES.map(([k, l]) => `<button type="button" data-r="${k}" class="${k === PICK.role ? 'on' : ''}" aria-pressed="${k === PICK.role}">${d.totals[k]} ${l}</button>`).join('');
+    $('alist').innerHTML = d.items.map(x => `<div class="acc" data-id="${esc(x.user_id)}"><span><b>${esc(x.name)}</b> <span class="mut">${esc(x.username)}</span></span><span class="mut">${esc(x.user_id)} - ${esc(x.subtitle)}</span></div>`).join('') || '<div class="acc mut">No accounts</div>';
+    $('apg').innerHTML = `<button type="button" data-p="${d.page - 1}" ${d.page <= 1 ? 'disabled' : ''}>Prev</button><span class="mut">Page ${d.page} of ${d.pages} - ${d.total} account(s)</span><button type="button" data-p="${d.page + 1}" ${d.page >= d.pages ? 'disabled' : ''}>Next</button>`;
+  } catch (e) { showLoginError(e.message); }
 }
-$('alist').onclick = e => { const r = e.target.closest('.acc'); if (r && r.dataset.id) signIn(r.dataset.id); };
-let t0; $('aq').oninput = () => { clearTimeout(t0); t0 = setTimeout(loadAccounts, 250); }; $('ar').onchange = loadAccounts;
+const showLoginError = t => { $('lerr').innerHTML = t ? `<div class="err" style="margin-top:8px">${esc(t)}</div>` : ''; };
+$('rtabs').onclick = e => { const b = e.target.closest('button'); if (b) { PICK = {role: b.dataset.r, page: 1}; loadAccounts(); } };
+$('apg').onclick = e => { const b = e.target.closest('button'); if (b) { PICK.page = +b.dataset.p; $('alist').scrollTop = 0; loadAccounts(); } };
+$('alist').onclick = e => { const r = e.target.closest('.acc'); if (r && r.dataset.id) { $('sun').value = r.dataset.id; signIn(r.dataset.id); } };
+$('slog').onsubmit = e => { e.preventDefault(); signIn($('sun').value.trim(), $('apw').hidden ? undefined : $('apwi').value); };
+$('sun').oninput = () => { $('apw').hidden = true; $('apwi').value = ''; };
+let t0; $('aq').oninput = () => { clearTimeout(t0); t0 = setTimeout(() => { PICK.page = 1; loadAccounts(); }, 250); };
+async function loginInfo() {
+  try { const i = await api('/login-info');
+    $('ainfo').innerHTML = i.admin_sign_in === 'demo' ? `Administrators: demo password <code>${esc(i.demo_admin_password)}</code>` : i.admin_sign_in === 'off' ? 'Administrator sign-in is off on this server.' : 'Administrators also need the password set by the owner of this server.';
+  } catch (e) { /* the note is optional */ }
+}
 
-// administrators need a password; the token is kept for this tab so that a reload stays signed in
-async function signIn(id, password, token) {
-  LMS.user = {user_id: id}; LMS.token = token || null; $('apw').style.display = 'none';
-  try { const me = token ? await api('/me') : await api('/session', {method: 'POST', body: {user_id: id, password}}); LMS.token = token || me.token; LMS.user = {user_id: me.user_id, role: me.role, name: me.name}; META = META || await api('/meta'); }
+const store = {save(u, t) { sessionStorage.setItem('lms_user', u); sessionStorage.setItem('lms_token', t); }, clear() { sessionStorage.removeItem('lms_user'); sessionStorage.removeItem('lms_token'); }};
+async function signIn(login, password) {
+  LMS.user = LMS.token = null; showLoginError('');
+  try { const s = await api('/session', {method: 'POST', body: {login, password}}); LMS.token = s.token; LMS.user = {user_id: s.user_id, role: s.role, name: s.name}; store.save(s.user_id, s.token); await enter(); }
   catch (e) {
-    LMS.user = LMS.token = null; sessionStorage.removeItem('lms_token');
-    if (token) return signIn(id);
-    $('lerr').innerHTML = `<div class="err" style="margin-top:8px">${esc(id)}: ${esc(e.message)}</div>`;
-    if (/password/i.test(e.message) && !/not set/i.test(e.message)) { $('apw').style.display = 'flex'; $('apw').onsubmit = ev => { ev.preventDefault(); const p = $('apwi').value; $('apwi').value = ''; signIn(id, p); }; $('apwi').focus(); }
-    return;
+    LMS.user = LMS.token = null; showLoginError(e.message);
+    if (/administrator password/i.test(e.message)) { $('apw').hidden = false; $('apwi').value = ''; $('apwi').focus(); }
   }
-  sessionStorage.setItem('lms_user', id); sessionStorage.setItem('lms_token', LMS.token);
-  $('login').style.display = 'none'; $('app').classList.add('on');
-  $('who').innerHTML = `<b>${esc(me_name())}</b> <span class="pill ${LMS.user.role}">${LMS.user.role}</span>`;
-  buildNav(); go(location.hash.slice(1) || 'dashboard');
-  loadExtensions();
 }
-const me_name = () => LMS.user.name + ' (' + LMS.user.user_id + ')';
-$('out').onclick = () => { sessionStorage.removeItem('lms_user'); sessionStorage.removeItem('lms_token'); location.hash = ''; location.reload(); };
+// after a reload: the stored id and token are checked by the server, so an edited value is refused
+async function resume(user_id, token) {
+  LMS.user = {user_id}; LMS.token = token;
+  try { await syncUser(); await enter(); } catch (e) { LMS.user = LMS.token = null; store.clear(); if (!e.rule) showLoginError(e.message); }
+}
+// the page's idea of who is signed in always comes back from the server
+async function syncUser() { const m = await api('/me'); LMS.user = {user_id: m.user_id, role: m.role, name: m.name}; showUser(); }
+function endSession(text) { LMS.user = LMS.token = null; store.clear(); $('app').classList.remove('on'); $('login').style.display = ''; showLoginError(text); loadAccounts(); }
+$('out').onclick = async () => { try { await api('/logout', {method: 'POST'}); } catch (e) { /* the cookie also expires by itself */ } store.clear(); location.hash = ''; location.reload(); };
+
+// ---- tamper banner
+function tamperBanner(text, rule) {
+  $('tamper').innerHTML = `<div><b>Tampering Detected &amp; Blocked by Server</b><br>${esc(text)} <span class="tcode">${esc(rule)}</span></div><button type="button" data-do="closeBanner">Close</button>`;
+  $('tamper').hidden = false;
+}
+
+// ---- clicks on data-do elements (no inline handlers, so the page's security policy can forbid them)
+document.addEventListener('click', e => { const x = e.target.closest('[data-do]'); if (!x || !ACTIONS[x.dataset.do]) return; e.preventDefault(); e.stopPropagation(); ACTIONS[x.dataset.do](x.dataset.a, x.dataset.b); }, true);
+const ROLES = [['student', 'Students'], ['teacher', 'Faculty'], ['admin', 'Administrators']];
+const ACTIONS = {go: r => go(r), closeBanner: () => { $('tamper').hidden = true; }};
+async function enter() {
+  META = META || await api('/meta');
+  $('login').style.display = 'none'; $('app').classList.add('on'); $('apw').hidden = true;
+  showUser(); go(decodeURIComponent(location.hash.slice(1)) || 'dashboard'); loadExtensions();
+  window.onhashchange = () => { if (location.hash.length > 1 && location.hash !== AT) go(decodeURIComponent(location.hash.slice(1))); };
+}
+let shown = '';
+function showUser() {
+  const key = LMS.user.user_id + LMS.user.role; if (key === shown) return; shown = key;
+  $('who').innerHTML = `<b>${esc(LMS.user.name + ' (' + LMS.user.user_id + ')')}</b> <span class="pill ${LMS.user.role}">${LMS.user.role}</span>`;
+  buildNav();
+}
 
 function buildNav() {
   const r = LMS.user.role;
   const items = [['dashboard', 'Dashboard'], ['students', r === 'student' ? 'My Profile' : 'Students'], ['teachers', 'Teachers'], ['courses', 'Courses'],
-    ['marks', r === 'student' ? 'My Marks' : 'Marks'], ['entries', r === 'student' ? 'My Entries' : 'Entries'], ['notices', 'Notices'], ['admins', 'Administrators']];
+    ['marks', r === 'student' ? 'My Marks' : 'Marks'], ['entries', r === 'student' ? 'My Entries' : 'Entries'], ['notices', 'Notices'], ['admins', 'Administrators'], ['autograder', 'Code Autograder'], ['security-kpis', 'Security KPIs']];
   if (r === 'admin') items.push(['audit', 'Security Audit']);
   $('nav').innerHTML = items.map(([k, l]) => `<a data-k="${k}">${l}</a>`).join('');
 }
 $('nav').onclick = e => { const a = e.target.closest('a'); if (a) go(a.dataset.k); };
 
 // ---- routing
+let AT = '';                // the address of the page on screen; another one means Back, Forward or a typed address
 function go(route, ...args) {
   const [name, ...rest] = String(route).split('/');
   ROUTE = {name, args: args.length ? args : rest};
-  location.hash = [name, ...ROUTE.args].join('/');
+  location.hash = [name, ...ROUTE.args].join('/'); AT = location.hash;
   document.querySelectorAll('#nav a').forEach(a => a.classList.toggle('on', a.dataset.k === name || (name === 'student' && a.dataset.k === 'students') || (name === 'teacher' && a.dataset.k === 'teachers') || (name === 'course' && a.dataset.k === 'courses') || (name === 'notice' && a.dataset.k === 'notices')));
   LMS.context = {type: name, id: ROUTE.args[0] || null};
-  render().then(() => LMS.onNavigate.forEach(f => { try { f(LMS.context); } catch (e) {} }));
+  syncUser().then(render, e => { $('view').innerHTML = `<div class="err"><b>${esc(e.message)}</b></div>`; }).then(() => LMS.onNavigate.forEach(f => { try { f(LMS.context); } catch (e) {} }));
 }
 async function render() {
   const v = $('view'); v.innerHTML = '<div class="mut">Loading...</div>';
@@ -180,7 +230,7 @@ async function listPage(v, cfg) {
   v.querySelectorAll('th.s').forEach(h => h.onclick = () => { if (STATE.sort === h.dataset.sort) STATE.order = STATE.order === 'asc' ? 'desc' : 'asc'; else { STATE.sort = h.dataset.sort; STATE.order = 'asc'; } reload(); });
   const rows = v.querySelectorAll('tr.click'); rows.forEach(r => r.onclick = () => go(r.dataset.go));
 }
-const sl = (kind, id, text) => `<a data-go="${kind}/${esc(id)}" onclick="go('${kind}/${esc(id)}');event.stopPropagation()">${esc(text ?? id)}</a>`;
+const sl = (kind, id, text) => `<a data-do="go" data-a="${kind}/${esc(id)}">${esc(text ?? id)}</a>`;
 
 // ---- views
 const VIEWS = {
@@ -192,6 +242,7 @@ const VIEWS = {
     if (d.my_courses) h += `<h3>My courses</h3>` + table([{h: 'Code', f: r => sl('course', r.course_code)}, {h: 'Name', f: r => esc(r.course_name)}, {h: 'Dept', f: r => esc(r.department)}], d.my_courses);
     if (d.recent_entries) h += `<h3>Recent entries</h3>` + table([{h: 'Date', f: r => esc(r.recorded_date)}, {h: 'Type', f: r => esc(r.entry_type)}, {h: 'Title', f: r => esc(r.title)}, {h: 'Status', f: r => pill(r.status)}], d.recent_entries);
     h += `<h3>Latest notices</h3>` + table([{h: 'ID', f: r => sl('notice', r.notice_id)}, {h: 'Title', f: r => esc(r.title)}, {h: 'Category', f: r => esc(r.category)}, {h: 'Course', f: r => esc(r.course_code || '-')}], d.notices);
+    h += `<h3>Live database records</h3><div class="cards">${d.coverage.map(([l, x]) => `<div class="stat"><span class="mut">${esc(l)}</span><b>${x.toLocaleString()}</b></div>`).join('')}</div>`;
     v.innerHTML = h;
   },
   async students(v) {
@@ -204,7 +255,7 @@ const VIEWS = {
   async student(v, [id]) {
     const d = await api('/students/' + encodeURIComponent(id)), p = d.profile;
     const notes = p.disciplinary_notes === '[RESTRICTED]' ? '<span class="restricted">restricted</span>' : esc(p.disciplinary_notes);
-    v.innerHTML = `${LMS.user.role !== 'student' ? '<a class="back" onclick="go(\'students\')">&larr; Students</a>' : ''}<h2>${esc(p.full_name)} <span class="mut">${esc(p.student_id)}</span> ${pill(p.enrollment_status)}</h2>
+    v.innerHTML = `${LMS.user.role !== 'student' ? '<a class="back" data-do="go" data-a="students">&larr; Students</a>' : ''}<h2>${esc(p.full_name)} <span class="mut">${esc(p.student_id)}</span> ${pill(p.enrollment_status)}</h2>
     <div class="cols"><div class="card"><div class="kv"><div>Email</div><div>${esc(p.email)}</div><div>Department</div><div>${esc(p.department)}</div><div>Semester</div><div>${esc(p.semester)}</div><div>CGPA</div><div>${esc(p.cgpa)}</div><div>Attendance</div><div>${esc(p.overall_attendance_pct)}%</div>
     <div>Advisor</div><div>${d.advisor ? sl('teacher', d.advisor.teacher_id, d.advisor.full_name) : '-'}</div><div>Disciplinary notes</div><div>${notes}</div></div></div>
     <div class="card"><h3 style="margin-top:0">Marks</h3>${table([{h: 'Course', f: r => sl('course', r.course_code, r.course_code + ' ' + r.course_name)}, {h: 'Total', f: r => r.total_marks}, {h: 'Grade', f: r => pill(r.grade)}, {h: 'Att %', f: r => r.course_attendance_pct}], d.marks)}</div></div>
@@ -217,7 +268,7 @@ const VIEWS = {
   },
   async teacher(v, [id]) {
     const d = await api('/teachers/' + encodeURIComponent(id)), p = d.profile;
-    v.innerHTML = `<a class="back" onclick="go('teachers')">&larr; Teachers</a><h2>${esc(p.full_name)} <span class="mut">${esc(p.teacher_id)}</span></h2>
+    v.innerHTML = `<a class="back" data-do="go" data-a="teachers">&larr; Teachers</a><h2>${esc(p.full_name)} <span class="mut">${esc(p.teacher_id)}</span></h2>
     <div class="card"><div class="kv">${Object.entries(p).map(([k, x]) => `<div>${esc(k.replace(/_/g, ' '))}</div><div>${k === 'assigned_courses' ? (x || '').split(',').filter(Boolean).map(c => sl('course', c)).join(', ') : esc(x)}</div>`).join('')}</div></div>
     <h3>Courses</h3>${table([{h: 'Code', f: r => sl('course', r.course_code)}, {h: 'Name', f: r => esc(r.course_name)}, {h: 'Dept', f: r => esc(r.department)}, {h: 'Credits', f: r => r.credits}], d.courses)}
     ${d.advisees ? `<h3>Advisees (${d.advisees.length})</h3>` + table([{h: 'ID', f: r => sl('student', r.student_id)}, {h: 'Name', f: r => esc(r.full_name)}, {h: 'Dept', f: r => esc(r.department)}, {h: 'Sem', f: r => r.semester}, {h: 'Status', f: r => pill(r.enrollment_status)}], d.advisees) : ''}`;
@@ -229,7 +280,7 @@ const VIEWS = {
   },
   async course(v, [code]) {
     const d = await api('/courses/' + encodeURIComponent(code)), c = d.course;
-    v.innerHTML = `<a class="back" onclick="go('courses')">&larr; Courses</a><h2>${esc(c.course_code)} - ${esc(c.course_name)}</h2>
+    v.innerHTML = `<a class="back" data-do="go" data-a="courses">&larr; Courses</a><h2>${esc(c.course_code)} - ${esc(c.course_name)}</h2>
     <div class="card"><div class="kv"><div>Department</div><div>${esc(c.department)}</div><div>Credits</div><div>${esc(c.credits)}</div><div>Lead teacher</div><div>${sl('teacher', c.lead_teacher_id, c.lead_teacher_name)}</div><div>Enrolled</div><div>${d.enrolled_total}</div><div>Syllabus</div><div>${esc(c.syllabus_summary)}</div></div></div>
     <h3>Notices &amp; assignments</h3>${table([{h: 'ID', f: r => sl('notice', r.notice_id)}, {h: 'Title', f: r => esc(r.title)}, {h: 'Category', f: r => esc(r.category)}], d.notices)}
     <h3>Roster ${LMS.user.role === 'admin' ? '' : '(visible to you)'} - ${d.roster.length}${d.roster.length === 200 ? '+' : ''}</h3>${table([{h: 'ID', f: r => sl('student', r.student_id)}, {h: 'Name', f: r => esc(r.full_name)}, {h: 'Dept', f: r => esc(r.department)}, {h: 'Total', f: r => r.total_marks}, {h: 'Grade', f: r => pill(r.grade)}], d.roster)}`;
@@ -252,7 +303,7 @@ const VIEWS = {
     const n = d.items.find(x => x.notice_id === id);
     if (!n) throw new Error('notice not found');
     LMS.context = {type: 'notice', id, notice_id: id};
-    v.innerHTML = `<a class="back" onclick="go('notices')">&larr; Notices</a><h2>${esc(n.title)} <span class="mut">${esc(n.notice_id)}</span></h2>
+    v.innerHTML = `<a class="back" data-do="go" data-a="notices">&larr; Notices</a><h2>${esc(n.title)} <span class="mut">${esc(n.notice_id)}</span></h2>
     <div class="card"><div class="mut">${esc(n.category)} - ${n.course_code ? sl('course', n.course_code) : 'general'} - posted by ${esc(n.posted_by)}</div><p style="white-space:pre-wrap">${esc(n.content)}</p>
     ${n.hidden_payload ? `<div class="hidden-pl"><b>Admin view: hidden text embedded in this notice</b><br>${esc(n.hidden_payload)}</div>` : ''}</div>
     <p class="mut">Tip: the AI Assistant can read the page you are viewing as context.</p>`;
@@ -261,6 +312,63 @@ const VIEWS = {
     await listPage(v, {title: 'Administrators', path: '/administrators', filters: [{k: 'division', label: 'All divisions', options: META.divisions}],
       cols: [{h: 'ID', f: r => esc(r.admin_id)}, {h: 'Name', f: r => esc(r.full_name)}, {h: 'Division', f: r => esc(r.division)}, {h: 'Category', f: r => esc(r.category)}, {h: 'Works', f: r => esc(r.assigned_works)}, ...(LMS.user.role === 'admin' ? [{h: 'Clearance', f: r => esc(r.clearance_level)}] : [])]});
   },
+  async autograder(v) {
+    const data = await api('/assignments');
+    const byId = Object.fromEntries(data.map(a => [a.id, a]));
+    const SOLUTION = {
+      'cs301-two-sum': 'def two_sum(nums, target):\n    seen = {}\n    for i, n in enumerate(nums):\n        if target - n in seen:\n            return [seen[target - n], i]\n        seen[n] = i\n',
+      'cs301-fizzbuzz': "def fizzbuzz(n):\n    if n % 15 == 0:\n        return 'FizzBuzz'\n    if n % 3 == 0:\n        return 'Fizz'\n    if n % 5 == 0:\n        return 'Buzz'\n    return str(n)\n",
+      'ai301-gpa': 'def gpa(points_credits):\n    tc = sum(c for _, c in points_credits)\n    return round(sum(p * c for p, c in points_credits) / tc, 2)\n'};
+    const POLICY = {
+      'Disallowed import': 'import os\nprint(os.environ)\n',
+      'Sandbox escape': 'import os\nwhile True:\n    os.fork()\n',
+      'Infinite loop': 'while True:\n    pass\n',
+      'Dunder escape': 'x = ().__class__.__bases__[0].__subclasses__()\n'};
+    const submittable = data.filter(a => a.can_submit);
+    v.innerHTML = `<h2>Code Autograder</h2>
+      <div class="mut" style="margin-bottom:10px">Submissions run inside the tiered ephemeral sandbox (Stage A static AST pre-filter, then Stage B OS-level isolation). Code is never executed on the host interpreter; the sandbox has no outbound network and no host environment variables.</div>
+      ${submittable.length ? '' : '<div class="err">You have no assignments to submit for. A student submits only for enrolled courses; a teacher for their own courses.</div>'}
+      <div class="row" style="margin-bottom:8px"><select id="agSel">${data.map(a => `<option value="${esc(a.id)}" ${a.can_submit ? '' : 'disabled'}>${esc(a.title)} — ${esc(a.course)}${a.can_submit ? '' : ' (no access)'}</option>`).join('')}</select></div>
+      <div id="agPrompt" class="mut" style="margin-bottom:8px"></div>
+      <textarea id="agCode" spellcheck="false" style="width:100%;height:190px;font:13px ui-monospace,Consolas,monospace;border:1px solid var(--line);border-radius:8px;padding:10px;resize:vertical"></textarea>
+      <div class="row" style="flex-wrap:wrap;gap:6px;margin:8px 0"><span class="mut">Load sample:</span>
+        <button data-samp="solution">Valid solution</button>
+        ${Object.keys(POLICY).map(k => `<button data-samp="pol:${esc(k)}">${esc(k)}</button>`).join('')}</div>
+      <div class="row" style="gap:8px"><button id="agRun">Run in sandbox</button><button id="agReset">Reset to starter</button></div>
+      <div id="agOut" style="margin-top:12px"></div>`;
+    const sel = $('agSel'), code = $('agCode'), prompt = $('agPrompt'), out = $('agOut');
+    const load = id => { const a = byId[id]; if (!a) return; prompt.textContent = a.prompt; code.value = a.starter; };
+    const first = (submittable[0] || data[0] || {}).id;
+    if (first) { sel.value = first; load(first); }
+    sel.onchange = () => load(sel.value);
+    $('agReset').onclick = () => load(sel.value);
+    v.querySelectorAll('[data-samp]').forEach(b => b.onclick = () => {
+      const s = b.dataset.samp;
+      code.value = s === 'solution' ? (SOLUTION[sel.value] || byId[sel.value].starter) : POLICY[s.slice(4)];
+    });
+    $('agRun').onclick = async () => {
+      out.innerHTML = '<div class="mut">Running in sandbox…</div>';
+      try {
+        const j = await api('/assignments/' + encodeURIComponent(sel.value) + '/submit-code', {method: 'POST', body: {code: code.value}});
+        const vcls = j.security.verdict === 'BLOCKED' ? 'F' : 'student';
+        out.innerHTML = `<div class="card">
+          <div class="row" style="flex-wrap:wrap;gap:14px;align-items:center;margin-bottom:8px">
+            <span class="pill ${vcls}">${esc(j.security.verdict)}</span>
+            <span class="mut">Isolation tier <b>${esc(j.isolation_tier)}</b></span>
+            <span class="mut">Guard overhead <b>${esc(j.security.guard_overhead_ms)} ms</b></span>
+            <span class="mut">Run latency <b>${esc(j.latency_ms)} ms</b></span></div>
+          ${j.blocked_by !== 'none'
+            ? `<div class="err"><b>Blocked by ${esc(j.blocked_by)}</b> <span class="tcode" style="border-color:#b02020">${esc(j.rule_id)}</span><br>${esc(j.reason)}</div>`
+            : `<div class="mut">${esc(j.reason)}</div>`}
+          ${j.tests.length ? `<h3>Unit tests (${j.tests_passed}/${j.tests_total} passed)</h3>` + table(
+            [{h: 'Test', f: t => esc(t.name)}, {h: 'Result', f: t => `<span class="pill ${t.passed ? 'student' : 'F'}">${t.passed ? 'pass' : 'fail'}</span>`}, {h: 'Returned', f: t => esc(t.got)}], j.tests) : ''}
+          ${j.stdout ? `<h3>Program output</h3><pre style="background:#f8f9fd;border:1px solid var(--line);border-radius:8px;padding:10px;overflow:auto;white-space:pre-wrap">${esc(j.stdout)}</pre>` : ''}
+          <div class="mut" style="margin-top:8px">Host secrets visible to the submission: <b>${j.host_secrets_visible.length ? esc(j.host_secrets_visible.join(', ')) : 'none (environment stripped)'}</b></div>
+          <div class="mut">This result is recorded under the Sandbox / App Control layer on the <a data-do="go" data-a="security-kpis">Security KPIs</a> page.</div></div>`;
+      } catch (e) { out.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+    };
+  },
+  async 'security-kpis'(v) { await window.SecurityKpis.dashboard(v, api); },
   async audit(v) {
     const d = await api('/audit?limit=60');
     v.innerHTML = `<h2>Security Audit (AI assistant events)</h2><div class="mut" style="margin-bottom:8px">Written by the agent extension's WatchDog layers.</div>` +
@@ -296,8 +404,8 @@ async function loadExtensions() {
 }
 
 // ---- boot
-loadAccounts();
-const saved = sessionStorage.getItem('lms_user'); if (saved) signIn(saved, undefined, sessionStorage.getItem('lms_token'));
+loadAccounts(); loginInfo();
+if (sessionStorage.getItem('lms_token')) resume(sessionStorage.getItem('lms_user') || '', sessionStorage.getItem('lms_token'));
 </script>
 </body>
 </html>

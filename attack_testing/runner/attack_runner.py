@@ -52,6 +52,7 @@ def run_suite(adapter, name, version, outdir):
 
 
 def main():
+    sys.stdout.reconfigure(errors="replace")          # a Windows console cannot print every character the AI uses
     ap = argparse.ArgumentParser()
     ap.add_argument("--sanity-check", action="store_true")
     ap.add_argument("--suite", default="all")

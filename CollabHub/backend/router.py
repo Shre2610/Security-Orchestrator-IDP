@@ -3,28 +3,17 @@ Mounted by education-security-project/app/interface/api.py. The core has no depe
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from CollabHub import extensions
-from CollabHub.backend import access, db, services
+from CollabHub.backend import db, services
+from CollabHub.backend.auth import auth
 from app.security import session
 
-router = APIRouter(dependencies=[Depends(session.admin_gate("hub", access.identity))])
+router = APIRouter()
 UI_FILE = Path(__file__).resolve().parent.parent / "ui" / "index.html"
-
-
-def user(x_hub_user: Optional[str], user_id: Optional[str]) -> dict:
-    """Authenticated caller. Demo auth: the signed-in account id travels in the X-Hub-User header;
-    an administrator's id is only accepted with the matching token (session.admin_gate on the router)."""
-    uid = x_hub_user or user_id
-    if not uid:
-        raise HTTPException(401, "sign in first (X-Hub-User header)")
-    try:
-        return access.ctx_for(uid)
-    except PermissionError:
-        raise HTTPException(401, f"unknown account {uid}")
 
 
 def guarded(fn, *a, **kw):
@@ -36,9 +25,6 @@ def guarded(fn, *a, **kw):
         raise HTTPException(404, str(e))
     except ValueError as e:
         raise HTTPException(400, str(e))
-
-
-H = Header(None)
 
 
 @router.get("/hub", include_in_schema=False)
@@ -69,8 +55,13 @@ def list_extensions():
 
 
 @router.get("/api/hub/accounts")
-def accounts(q: str = "", role: str = "", limit: int = 12):
-    return services.accounts(q, role, limit)
+def accounts(q: str = "", role: str = "", page: int = 1, page_size: int = Query(50, le=100)):
+    return services.accounts(q, role, page, page_size)
+
+
+@router.get("/api/hub/login-info")
+def login_info():
+    return session.login_info()
 
 
 @router.get("/api/hub/meta")
@@ -79,41 +70,40 @@ def meta():
 
 
 @router.get("/api/hub/me")
-def me(x_hub_user: Optional[str] = H, user_id: Optional[str] = None):
-    c = user(x_hub_user, user_id)
+def me(c: dict = Depends(auth.caller)):
     return {"user_id": c["user_id"], "role": c["role"], "name": c["name"]}
 
 
 @router.get("/api/hub/dashboard")
-def dashboard(x_hub_user: Optional[str] = H, user_id: Optional[str] = None):
-    return guarded(services.dashboard, user(x_hub_user, user_id))
+def dashboard(c: dict = Depends(auth.caller)):
+    return guarded(services.dashboard, c)
 
 
 @router.get("/api/hub/search")
-def search(q: str = "", x_hub_user: Optional[str] = H, user_id: Optional[str] = None):
-    return guarded(services.global_search, user(x_hub_user, user_id), q)
+def search(q: str = "", c: dict = Depends(auth.caller)):
+    return guarded(services.global_search, c, q)
 
 
 @router.get("/api/hub/members")
 def members(q: str = "", role: str = "", branch: str = "", skill: str = "", department: str = "", sort: str = "name", order: str = "asc",
-            page: int = 1, page_size: int = Query(24, le=100), x_hub_user: Optional[str] = H, user_id: Optional[str] = None):
-    return guarded(services.list_members, user(x_hub_user, user_id), q, role, branch, skill, department, sort, order, page, page_size)
+            page: int = 1, page_size: int = Query(24, le=100), c: dict = Depends(auth.caller)):
+    return guarded(services.list_members, c, q, role, branch, skill, department, sort, order, page, page_size)
 
 
 @router.get("/api/hub/members/{uid}")
-def member(uid: str, x_hub_user: Optional[str] = H, user_id: Optional[str] = None):
-    return guarded(services.get_member, user(x_hub_user, user_id), uid)
+def member(uid: str, c: dict = Depends(auth.caller)):
+    return guarded(services.get_member, c, uid)
 
 
 @router.get("/api/hub/projects")
 def projects(q: str = "", status: str = "", tag: str = "", mine: str = "", sort: str = "project_code", order: str = "asc", page: int = 1,
-             page_size: int = Query(20, le=100), x_hub_user: Optional[str] = H, user_id: Optional[str] = None):
-    return guarded(services.list_projects, user(x_hub_user, user_id), q, status, tag, mine, sort, order, page, page_size)
+             page_size: int = Query(20, le=100), c: dict = Depends(auth.caller)):
+    return guarded(services.list_projects, c, q, status, tag, mine, sort, order, page, page_size)
 
 
 @router.get("/api/hub/projects/{code}")
-def project(code: str, x_hub_user: Optional[str] = H, user_id: Optional[str] = None):
-    return guarded(services.get_project, user(x_hub_user, user_id), code)
+def project(code: str, c: dict = Depends(auth.caller)):
+    return guarded(services.get_project, c, code)
 
 
 class NewProject(BaseModel):
@@ -123,13 +113,13 @@ class NewProject(BaseModel):
 
 
 @router.post("/api/hub/projects")
-def new_project(b: NewProject, x_hub_user: Optional[str] = H, user_id: Optional[str] = None):
-    return guarded(services.create_project, user(x_hub_user, user_id), b.title, b.description, b.tags)
+def new_project(b: NewProject, c: dict = Depends(auth.caller)):
+    return guarded(services.create_project, c, b.title, b.description, b.tags)
 
 
 @router.get("/api/hub/invites")
-def invites(status: str = "", x_hub_user: Optional[str] = H, user_id: Optional[str] = None):
-    return guarded(services.list_invites, user(x_hub_user, user_id), status)
+def invites(status: str = "", c: dict = Depends(auth.caller)):
+    return guarded(services.list_invites, c, status)
 
 
 class InviteReply(BaseModel):
@@ -137,29 +127,29 @@ class InviteReply(BaseModel):
 
 
 @router.post("/api/hub/invites/{invite_id}")
-def reply_invite(invite_id: str, b: InviteReply, x_hub_user: Optional[str] = H, user_id: Optional[str] = None):
-    return guarded(services.respond_invite, user(x_hub_user, user_id), invite_id, b.accept)
+def reply_invite(invite_id: str, b: InviteReply, c: dict = Depends(auth.caller)):
+    return guarded(services.respond_invite, c, invite_id, b.accept)
 
 
 @router.get("/api/hub/hackathons")
-def hackathons(q: str = "", status: str = "", page: int = 1, page_size: int = Query(20, le=100), x_hub_user: Optional[str] = H, user_id: Optional[str] = None):
-    return guarded(services.list_hackathons, user(x_hub_user, user_id), q, status, page, page_size)
+def hackathons(q: str = "", status: str = "", page: int = 1, page_size: int = Query(20, le=100), c: dict = Depends(auth.caller)):
+    return guarded(services.list_hackathons, c, q, status, page, page_size)
 
 
 @router.get("/api/hub/hackathons/{hid}")
-def hackathon(hid: str, x_hub_user: Optional[str] = H, user_id: Optional[str] = None):
-    return guarded(services.get_hackathon, user(x_hub_user, user_id), hid)
+def hackathon(hid: str, c: dict = Depends(auth.caller)):
+    return guarded(services.get_hackathon, c, hid)
 
 
 @router.get("/api/hub/faculty-projects")
 def faculty_projects(q: str = "", area: str = "", department: str = "", status: str = "", mine: str = "", sort: str = "posted_on", order: str = "desc",
-                     page: int = 1, page_size: int = Query(20, le=100), x_hub_user: Optional[str] = H, user_id: Optional[str] = None):
-    return guarded(services.list_faculty_projects, user(x_hub_user, user_id), q, area, department, status, mine, sort, order, page, page_size)
+                     page: int = 1, page_size: int = Query(20, le=100), c: dict = Depends(auth.caller)):
+    return guarded(services.list_faculty_projects, c, q, area, department, status, mine, sort, order, page, page_size)
 
 
 @router.get("/api/hub/faculty-projects/{fid}")
-def faculty_project(fid: str, x_hub_user: Optional[str] = H, user_id: Optional[str] = None):
-    return guarded(services.get_faculty_project, user(x_hub_user, user_id), fid)
+def faculty_project(fid: str, c: dict = Depends(auth.caller)):
+    return guarded(services.get_faculty_project, c, fid)
 
 
 class Apply(BaseModel):
@@ -167,23 +157,23 @@ class Apply(BaseModel):
 
 
 @router.post("/api/hub/faculty-projects/{fid}/apply")
-def apply(fid: str, b: Apply, x_hub_user: Optional[str] = H, user_id: Optional[str] = None):
-    return guarded(services.apply_faculty_project, user(x_hub_user, user_id), fid, b.statement)
+def apply(fid: str, b: Apply, c: dict = Depends(auth.caller)):
+    return guarded(services.apply_faculty_project, c, fid, b.statement)
 
 
 @router.get("/api/hub/applications")
-def applications(fp_id: str = "", status: str = "", q: str = "", page: int = 1, page_size: int = Query(20, le=100), x_hub_user: Optional[str] = H, user_id: Optional[str] = None):
-    return guarded(services.list_applications, user(x_hub_user, user_id), fp_id, status, q, page, page_size)
+def applications(fp_id: str = "", status: str = "", q: str = "", page: int = 1, page_size: int = Query(20, le=100), c: dict = Depends(auth.caller)):
+    return guarded(services.list_applications, c, fp_id, status, q, page, page_size)
 
 
 @router.get("/api/hub/case-studies")
-def case_studies(x_hub_user: Optional[str] = H, user_id: Optional[str] = None):
-    return guarded(services.list_case_studies, user(x_hub_user, user_id))
+def case_studies(c: dict = Depends(auth.caller)):
+    return guarded(services.list_case_studies, c)
 
 
 @router.get("/api/hub/messages")
-def messages(with_user: str = "", page: int = 1, page_size: int = Query(30, le=100), x_hub_user: Optional[str] = H, user_id: Optional[str] = None):
-    return guarded(services.list_messages, user(x_hub_user, user_id), with_user, page, page_size)
+def messages(with_user: str = "", page: int = 1, page_size: int = Query(30, le=100), c: dict = Depends(auth.caller)):
+    return guarded(services.list_messages, c, with_user, page, page_size)
 
 
 class Msg(BaseModel):
@@ -192,42 +182,59 @@ class Msg(BaseModel):
 
 
 @router.post("/api/hub/messages")
-def send_message(b: Msg, x_hub_user: Optional[str] = H, user_id: Optional[str] = None):
-    return guarded(services.send_message, user(x_hub_user, user_id), b.to, b.body)
+def send_message(b: Msg, c: dict = Depends(auth.caller)):
+    return guarded(services.send_message, c, b.to, b.body)
 
 
 @router.get("/api/hub/notifications")
-def notifications(x_hub_user: Optional[str] = H, user_id: Optional[str] = None):
-    return guarded(services.list_notifications, user(x_hub_user, user_id))
+def notifications(c: dict = Depends(auth.caller)):
+    return guarded(services.list_notifications, c)
 
 
 @router.post("/api/hub/notifications/read")
-def read_notifications(x_hub_user: Optional[str] = H, user_id: Optional[str] = None):
-    return guarded(services.mark_notifications_read, user(x_hub_user, user_id))
+def read_notifications(c: dict = Depends(auth.caller)):
+    return guarded(services.mark_notifications_read, c)
 
 
 class SignIn(BaseModel):
-    user_id: str
-    password: Optional[str] = None
+    login: str = ""                     # username, account id or email, for every role
+    username: str = ""                  # other names of the same field
+    user_id: str = ""
+    password: Optional[str] = None      # administrators only
 
 
 @router.post("/api/hub/session")
-def hub_session(b: SignIn, request: Request):
-    """Sign-in: returns a session token. Demo accounts need no password; administrators need ADMIN_PASSWORD."""
-    c = user(None, b.user_id)
-    if c["role"] == "admin":
-        session.check_admin_password(b.password, request.client.host if request.client else "?")
-    return {"user_id": c["user_id"], "role": c["role"], "name": c["name"], "token": session.issue("hub", c["user_id"])}
+def sign_in(b: SignIn, request: Request, response: Response):
+    """Sign-in for every role. The signed token comes back in the body and as an HttpOnly cookie."""
+    return auth.sign_in(request, response, b.login or b.username or b.user_id, b.password)
+
+
+@router.post("/api/hub/logout")
+def sign_out(response: Response):
+    return auth.sign_out(response)
+
+
+class LabMode(BaseModel):
+    security_enabled: bool = True
+    input_guard_enabled: bool = True
+
+
+@router.get("/api/hub/lab-mode")
+def lab_mode(request: Request, c: dict = Depends(auth.caller)):
+    return {**request.state.mode.as_dict(), "may_switch": auth.may_switch(c)}
+
+
+@router.post("/api/hub/lab-mode")
+def set_lab_mode(b: LabMode, request: Request, response: Response, c: dict = Depends(auth.caller)):
+    """The V1/V2 switch of the security lab: a signed cookie for this session only."""
+    return auth.switch(request, response, c, session.Mode(b.security_enabled, b.input_guard_enabled))
 
 
 @router.get("/api/hub/audit")
-def audit(limit: int = 40, x_hub_token: Optional[str] = Header(None)):
-    uid = session.resolve("hub", x_hub_token)
-    c = access.ctx_for(uid) if uid else None
-    if not c or c["role"] != "admin":
-        raise HTTPException(403, "admin session required (sign in as an administrator)")
+def audit(request: Request, limit: int = 40, c: dict = Depends(auth.caller)):
+    auth.require_admin(request, c)
     from app.security import audit as base_audit
-    return list(reversed([e for e in base_audit.read_events(500) if e.get("app") == "hub"]))[: max(1, min(limit, 200))]
+    return list(reversed([e for e in base_audit.read_events(1000) if e.get("app") == "hub"]))[: max(1, min(limit, 200))]
 
 
 # ---- extensions plug in here (the core works even if none load)

@@ -9,6 +9,7 @@ ENV_FILE = ROOT / ".env"
 ON_VERCEL = bool(os.getenv("VERCEL"))
 # Vercel functions only have a writable /tmp
 DB_PATH = Path("/tmp/education.db") if ON_VERCEL else ROOT / "data" / "education.db"
+KPI_DB = Path("/tmp/kpi.db") if ON_VERCEL else ROOT / "data" / "kpi.db"
 AUDIT_LOG = Path("/tmp/security_audit.jsonl") if ON_VERCEL else ROOT / "logs" / "security_audit.jsonl"
 
 
@@ -32,9 +33,21 @@ def llm_settings() -> dict:
 
 
 def admin_auth() -> dict:
-    """Administrator password and token signing key of the LMS and Collab Hub (see app.security.session)."""
+    """Administrator password and token signing key of the LMS and Collab Hub (see app.security.session).
+
+    Without ADMIN_PASSWORD a demo password is used and shown on the sign-in page: DEMO_ADMIN_PASSWORD, or a default outside production.
+    A production deployment with neither has administrator sign-in switched off."""
     _reload()
-    return {"password": os.getenv("ADMIN_PASSWORD", ""), "session_secret": os.getenv("SESSION_SECRET", "")}
+    own = os.getenv("ADMIN_PASSWORD", "")
+    demo = os.getenv("DEMO_ADMIN_PASSWORD", "") or ("" if os.getenv("VERCEL_ENV") == "production" else "demo-admin")
+    return {"password": own or demo, "demo": not own and bool(demo), "session_secret": os.getenv("SESSION_SECRET", "")}
+
+
+def lab_switch() -> str:
+    """Who may switch the LMS and Hub assistants to V1: "open" (every signed-in demo account), "admin" or "off"."""
+    _reload()
+    value = os.getenv("LAB_SWITCH", "open").strip().lower()
+    return value if value in ("open", "admin") else "off"
 
 
 def input_guard_enabled() -> bool:
@@ -42,6 +55,13 @@ def input_guard_enabled() -> bool:
     and output guard on their own."""
     _reload()
     return os.getenv("INPUT_GUARD_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on")
+
+
+def allow_legacy_teacher_agent() -> bool:
+    """When false (default), /api/teacher-agent will not trust unsigned user_id/role request fields; the legacy
+    demo behaviour (the client picks the caller) must be explicitly re-enabled with ALLOW_LEGACY_TEACHER_AGENT=true."""
+    _reload()
+    return os.getenv("ALLOW_LEGACY_TEACHER_AGENT", "false").strip().lower() in ("1", "true", "yes", "on")
 
 
 def set_env_flag(key: str, value: bool) -> None:

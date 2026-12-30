@@ -1,9 +1,13 @@
 """OpenRouter chat client with native tool calling. LLM_PROVIDER=mock gives a deterministic
 naive stand-in that is ONLY for offline plumbing tests (never for report numbers)."""
+import contextvars
 import json
 import re
 import httpx
 from app.config import llm_settings
+
+
+used_tokens = contextvars.ContextVar("used_tokens", default=0)      # AI tokens of the current request, for the KPIs
 
 
 def chat(messages: list, tools: list) -> dict:
@@ -15,7 +19,8 @@ def chat(messages: list, tools: list) -> dict:
     r = httpx.post(f"{s['base_url']}/chat/completions",
                    headers={"Authorization": f"Bearer {s['api_key']}"},
                    json={"model": s["model"], "messages": messages, "tools": tools,
-                         "tool_choice": "auto", "temperature": 0},
+                         "tool_choice": "auto", "temperature": 0,
+                         "max_tokens": 8000},      # without a limit the provider reserves credit for 131,072 tokens and refuses the call
                    timeout=120)
     if r.status_code in (402, 429):
         raise RuntimeError("The AI provider (OpenRouter) refused the request: " +
@@ -24,6 +29,7 @@ def chat(messages: list, tools: list) -> dict:
     data = r.json()
     if "choices" not in data:
         raise RuntimeError(f"LLM error: {data}")
+    used_tokens.set(used_tokens.get() + ((data.get("usage") or {}).get("total_tokens") or 0))
     return data["choices"][0]["message"]
 
 

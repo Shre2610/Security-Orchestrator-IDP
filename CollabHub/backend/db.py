@@ -50,8 +50,8 @@ def execute(sql: str, params: tuple = ()) -> int:
         conn.close()
 
 
-TABLES = ["users", "projects", "project_members", "invites", "hackathons", "hack_teams", "faculty_projects",
-          "faculty_applications", "case_studies", "messages", "notifications"]
+TABLES = ["users", "projects", "project_members", "invites", "hackathons", "hack_teams", "hack_team_members", "faculty_projects",
+          "faculty_applications", "case_studies", "case_enrollments", "messages", "notifications"]
 
 
 def counts() -> dict:

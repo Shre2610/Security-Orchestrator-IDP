@@ -25,6 +25,32 @@ def identity(user_id: str) -> dict | None:
     return {"user_id": r["user_id"], "role": r["role"], "name": r["name"], "row": r} if r else None
 
 
+_TITLE = {"dr", "prof", "mr", "ms", "mrs"}
+
+
+def username(name: str, user_id: str) -> str:
+    """Sign-in name: first name + account id, e.g. aarav.24bce0001. Built only from what the account list shows, so it reveals no email."""
+    words = [w for w in ("".join(c for c in part if c.isalnum()) for part in name.lower().split()) if w and w not in _TITLE]
+    return f"{words[0] if words else 'user'}.{user_id.lower()}"
+
+
+def account_by_login(login: str) -> dict | None:
+    """Any account by its username, exact id or email address."""
+    login = (login or "").strip().lower()
+    if "@" in login:
+        return _by_email(login)
+    who = identity(login)
+    if who:
+        return who
+    who = identity(login.rpartition(".")[2])
+    return who if who and username(who["name"], who["user_id"]) == login else None
+
+
+def _by_email(email: str) -> dict | None:
+    r = db.one("SELECT user_id FROM users WHERE LOWER(email)=?", (email,))
+    return identity(r["user_id"]) if r else None
+
+
 def ctx_for(user_id: str) -> dict:
     """Context built from the stored account (the role always comes from the database)."""
     ident = identity(user_id)

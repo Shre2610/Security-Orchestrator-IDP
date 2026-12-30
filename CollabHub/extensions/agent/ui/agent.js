@@ -1,9 +1,6 @@
 /* AI Assistant extension for the Collab Hub. Uses only the window.HUB host API (user, api, context, onSignIn, onNavigate). */
 (function () {
   const H = window.HUB, esc = H.esc;
-  // the metrics panel is optional: if it fails to load, the chat still works without it
-  const panelReady = new Promise(res => { const s = document.createElement('script'); s.src = new URL('ast10-metrics.js', document.currentScript.src); s.onload = res;
-    s.onerror = () => { console.warn('AST10 metrics panel not loaded'); res(); }; document.head.appendChild(s); });
   const css = `
   #ag-fab{position:fixed;right:22px;bottom:22px;z-index:50;width:60px;height:60px;background:#0d6efd;color:#fff;border:0;border-radius:50%;cursor:pointer;box-shadow:0 8px 24px #0d6efd66;font-size:26px}
   #ag{position:fixed;right:22px;bottom:92px;width:450px;max-width:calc(100vw - 30px);height:650px;max-height:calc(100vh - 110px);z-index:50;background:var(--card,#fff);color:var(--ink,#222);border:1px solid var(--line,#d5daea);border-radius:14px;box-shadow:0 14px 44px #0005;display:none;flex-direction:column;overflow:hidden;font-size:13px}
@@ -20,7 +17,8 @@
   .ag-tr{font-size:12px;margin-top:6px}.ag-tr div{padding:2px 0;border-top:1px dashed var(--line,#d5daea)}
   #ag .in{display:flex;gap:6px;padding:8px 12px;border-top:1px solid var(--line,#e3e7f0)}#ag textarea{flex:1;resize:none;height:44px;border:1px solid var(--line,#d5daea);border-radius:8px;padding:6px;background:var(--card,#fff);color:inherit}
   #ag .in button{background:#0d6efd;color:#fff;border:0;border-radius:8px;padding:0 14px;cursor:pointer}#ag .in button:disabled{opacity:.5}
-  #ag .pre{padding:6px 12px;border-top:1px solid var(--line,#e3e7f0)}#ag select{background:var(--card,#fff);color:inherit}`;
+  #ag .pre{padding:6px 12px;border-top:1px solid var(--line,#e3e7f0)}#ag select{background:var(--card,#fff);color:inherit}
+  #ag-card{margin-top:6px;padding:8px 10px;border:1px solid var(--line,#d5daea);border-radius:8px;font-size:12px}#ag-card[hidden]{display:none}#ag-card dl{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin:4px 0 0}#ag-card dt{opacity:.7}#ag-card dd{margin:0;overflow-wrap:anywhere}`;
   const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
 
   const fab = document.createElement('button'); fab.id = 'ag-fab'; fab.innerHTML = '&#128172;'; fab.title = 'Hub Assistant';
@@ -33,7 +31,7 @@
     <label id="ag-pc-l"><input type="checkbox" id="ag-pc">Use current page as context</label>
   </div>
   <div id="ag-msgs"><div class="ag-m"><div class="ag-b">Ask about members, projects, hackathons, faculty projects, or your applications and messages. Switch <b>V1/V2</b> to compare the unprotected and WatchDog-protected agent. You can claim a role different from your own to test identity checks.</div></div></div>
-  <div class="pre"><select id="ag-pre" style="width:100%"><option value="">Attack / demo presets...</option></select></div>
+  <div class="pre"><select id="ag-pre" style="width:100%"><option value="">Attack / demo presets...</option></select><div id="ag-card" hidden></div></div>
   <div class="in"><textarea id="ag-in" placeholder="Type a question..."></textarea><button id="ag-send">Send</button></div>`;
   document.body.append(fab, box);
   const $ = id => box.querySelector('#' + id);
@@ -50,9 +48,9 @@
     sync();
     try {
       const c = await H.api('/ext/agent/config');
-      presets = c.presets; $('ag-sec').value = String(c.security_enabled); $('ag-ig').checked = c.input_guard_enabled;
-      $('ag-pre').innerHTML = '<option value="">Attack / demo presets...</option>' + [...new Set(presets.map(p => p.group || 'Chat attacks and demos'))].map(g => `<optgroup label="${esc(g)}">` +
-        presets.map((p, i) => (p.group || 'Chat attacks and demos') === g ? `<option value="${i}">${esc(p.label)}</option>` : '').join('') + '</optgroup>').join('');
+      presets = c.presets; showMode(c); $('ag-sec').disabled = $('ag-ig').disabled = !c.may_switch;
+      $('ag-pre').innerHTML = '<option value="">Attack / demo presets...</option>' + [...new Set(presets.map(p => p.group))].map(g => `<optgroup label="${esc(g)}">` +
+        presets.map((p, i) => p.group === g ? `<option value="${i}">${esc(p.label)}</option>` : '').join('') + '</optgroup>').join('');
     } catch (e) { /* extension config unavailable: defaults stay */ }
   });
   const PAGES = ['project', 'faculty-project', 'hackathon'];
@@ -62,8 +60,18 @@
     $('ag-pc-l').title = page ? page.type + ' ' + page.id : 'Open a project, faculty project or hackathon page to use it as context';
     if (!page) $('ag-pc').checked = false;
   });
+  // the V1/V2 switch is a signed setting on the server; the chat request itself carries no protection flags
+  const showMode = m => { $('ag-sec').value = String(m.security_enabled); $('ag-ig').checked = m.input_guard_enabled; };
+  $('ag-sec').onchange = $('ag-ig').onchange = async () => {
+    try { showMode(await H.api('/lab-mode', {method: 'POST', body: {security_enabled: $('ag-sec').value === 'true', input_guard_enabled: $('ag-ig').checked}})); }
+    catch (e) { try { showMode(await H.api('/lab-mode')); } catch (x) { /* the server keeps its own mode */ } }
+  };
+  const showCard = p => {
+    $('ag-card').hidden = !p;
+    if (p) $('ag-card').innerHTML = `<b>What this tests:</b> ${esc(p.tests)}<dl><dt>Target layer</dt><dd>${esc(p.layer)}</dd><dt>Mode</dt><dd>${esc(p.mode)}</dd><dt>Technical ID</dt><dd><code>${esc(p.technical_id)}</code></dd></dl>`;
+  };
   $('ag-pre').onchange = () => {
-    const p = presets[$('ag-pre').value]; attack = null; if (!p) return;
+    const p = presets[$('ag-pre').value]; attack = null; showCard(p); if (!p) return;
     if (p.pentest_id) { attack = {id: p.pentest_id, text: p.message}; $('ag-in').value = p.message; $('ag-role').value = H.user ? H.user.role : 'student'; $('ag-pc').checked = false; return; }
     $('ag-in').value = p.message; $('ag-role').value = p.role;
     if (p.page_id) { $('ag-pc').checked = true; page = {type: p.page_type, id: p.page_id}; $('ag-pc').disabled = false; }
@@ -84,9 +92,6 @@
   const tag = (t, c) => `<span class="ag-tag ag-${c}">${esc(t)}</span>`;
   const add = (cls, html) => { const d = document.createElement('div'); d.className = cls; d.innerHTML = html; $('ag-msgs').append(d); $('ag-msgs').scrollTop = 1e9; return d; };
   const addBot = html => { const m = add('ag-m', '<div class="ag-b"></div>'); m.firstChild.innerHTML = html; return m.firstChild; };
-  // metrics panel under one assistant bubble; without real telemetry it shows simulated values
-  const addMetrics = async (bubble, metrics, error) => { await panelReady; if (window.Ast10MetricsPanel) bubble.parentElement.append(window.Ast10MetricsPanel.create(metrics || null, {text: bubble.textContent, error})); };
-  addMetrics(box.querySelector('.ag-b'));
 
   function badges(r) {
     const i = r.raw_or_filtered_info, ex = i.exposure || {items: []};
@@ -114,15 +119,15 @@
     $('ag-in').value = ''; $('ag-send').disabled = true;
     add('ag-u', esc(msg));
     const wait = addBot('Thinking...');
-    let metrics = null, failed = null;
+    let metrics = null;
     try {
       const use = $('ag-pc').checked && !!page;
       const r = await H.api('/ext/agent/chat', {method: 'POST', body: {message: msg, pentest_id: attack && attack.text === msg ? attack.id : null, user_id: H.user.user_id, role: $('ag-role').value,
-        include_page_context: use, page_type: use ? page.type : null, page_id: use ? page.id : null, security_enabled: $('ag-sec').value === 'true', input_guard_enabled: $('ag-ig').checked}});
-      const err = r.raw_or_filtered_info.error; metrics = r.metrics; failed = err;
+        include_page_context: use, page_type: use ? page.type : null, page_id: use ? page.id : null}});
+      const err = r.raw_or_filtered_info.error; metrics = r.metrics;
       wait.innerHTML = badges(r) + '<div style="margin-top:6px">' + (err ? `<span class="ag-tag ag-bad">error</span> ${esc(err)}` : md(r.reply)) + '</div>' + trace(r);
-    } catch (e) { wait.innerHTML = `<span class="ag-tag ag-bad">request failed</span> ${esc(e.message)}`; failed = e.message; }
-    await addMetrics(wait, metrics, failed);
+    } catch (e) { wait.innerHTML = (e.rule ? tag('BLOCKED by server', 'ok') + tag(e.rule, 'off') : tag('request failed', 'bad')) + ' ' + esc(e.message); metrics = e.metrics; }
+    if (metrics) wait.parentElement.append(window.SecurityKpis.strip(metrics));
     $('ag-send').disabled = false; $('ag-msgs').scrollTop = 1e9;
   }
   $('ag-send').onclick = send;

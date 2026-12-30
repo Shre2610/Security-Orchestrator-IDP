@@ -1,4 +1,5 @@
-attack_testing/results
+attack_testing/results/**/raw
+attack_testing/results/**/evidence
 education-security-project/data
 education-security-project/logs
 education-security-project/.env

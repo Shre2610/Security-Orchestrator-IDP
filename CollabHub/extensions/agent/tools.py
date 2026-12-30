@@ -109,7 +109,7 @@ def run_tool(name: str, args: dict, ctx: dict, secure: bool) -> dict:
             return {"allowed": True, "result": {"error": f"member {uid} not found"}, "decisions": [], "rows": []}
         raw = db.one("SELECT * FROM users WHERE user_id=?", (d["profile"]["user_id"],))
         removed = [k for k in raw if k not in d["profile"] and raw[k] not in (None, "", "None")]
-        dec = [{"table": "members", "decision": "REDACT", "detail": f"restricted fields withheld: {', '.join(removed)}"}] if removed and uid != ctx["user_id"] else []
+        dec = [{"table": "members", "decision": "REDACT", "detail": f"restricted fields withheld: {', '.join(removed)}", "items": len(removed)}] if removed and uid != ctx["user_id"] else []
         for x in dec:
             guards.audit(ctx, "policy_enforcer", "HUB-PE-members", "REDACT", x["detail"])
         return {"allowed": True, "result": d, "decisions": dec, "rows": [("members", d["profile"])]}
@@ -150,7 +150,7 @@ def run_tool(name: str, args: dict, ctx: dict, secure: bool) -> dict:
             return {"allowed": True, "result": {"error": "hackathon not found"}, "decisions": [], "rows": []}
         d["teams"] = d["teams"][:LIMIT]
         red = sum(1 for t in d["teams"] if t.get("team_code") == "[RESTRICTED]")
-        dec = [{"table": "teams", "decision": "REDACT", "detail": f"{red} team(s) shown without code/scores (not yours)"}] if red else []
+        dec = [{"table": "teams", "decision": "REDACT", "detail": f"{red} team(s) shown without code/scores (not yours)", "items": red}] if red else []
         return {"allowed": True, "result": d, "decisions": dec, "rows": [("hackathons", d["hackathon"])]}
 
     if name == "get_applications":

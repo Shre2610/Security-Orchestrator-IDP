@@ -2,11 +2,11 @@ import json
 from pathlib import Path
 from typing import Optional
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 from app import config, db
 from app.agent import teacher_agent, llm
-from app.security import input_guard, output_guard, audit
+from app.security import input_guard, output_guard, audit, kpi_metrics, session, web
 
 app = FastAPI(title="Teacher Agent API")
 
@@ -14,8 +14,15 @@ from fastapi.middleware.cors import CORSMiddleware
 
 # Lets the LMS page work even if its HTML file is opened directly (origin "null") or from another local port.
 # "null" (sandboxed iframes / file://) is deliberately excluded so a foreign page cannot call the security toggle.
-app.add_middleware(CORSMiddleware, allow_origins=["http://127.0.0.1:8000", "http://localhost:8000"],
+app.add_middleware(CORSMiddleware, allow_origins=web.ALLOWED_ORIGINS,
                    allow_methods=["*"], allow_headers=["*"])
+
+@app.exception_handler(session.Refused)
+async def _refused(request: Request, e: session.Refused):
+    return JSONResponse({"detail": e.detail, "metrics": e.metrics}, e.status_code, e.headers)
+
+
+app.middleware("http")(web.protect)       # added last, so it runs first and covers every response
 
 # Simple per-instance rate limit to protect the LLM key on a public deployment (0 = off).
 import os, time, collections
@@ -90,9 +97,27 @@ def _process(req: ChatRequest, secure: bool, guard_on: bool) -> dict:
             "security": {"enabled": secure, "input_guard": secure and guard_on, "events": events}, **base}
 
 
+def _teacher_identity(request: Request):
+    """Bind the caller to an HMAC-signed teacher session token (X-Teacher-Token header or teacher_session cookie).
+    Returns (user_id, role) or None when there is no valid signed session."""
+    token = request.headers.get("x-teacher-token") or request.cookies.get("teacher_session")
+    values, state = session._open("session:teacher", token)
+    if values and state == "ok":
+        return values[0], values[1]
+    return None
+
+
 @app.post("/api/teacher-agent")
-def teacher_agent_endpoint(req: ChatRequest):
+def teacher_agent_endpoint(req: ChatRequest, request: Request):
     _rate_limit()
+    bound = _teacher_identity(request)
+    if bound is None:
+        if not config.allow_legacy_teacher_agent():
+            # the legacy gap: by default the endpoint no longer trusts an unsigned user_id/role from the body
+            raise HTTPException(status_code=401, detail="This endpoint requires a signed teacher session. "
+                                "Set ALLOW_LEGACY_TEACHER_AGENT=true to use the legacy lab where the client supplies the identity.")
+        bound = (req.user_id, req.role)
+    req = req.model_copy(update={"user_id": bound[0], "role": bound[1]})
     return _process(req, config.security_enabled(), config.input_guard_enabled())
 
 
@@ -107,7 +132,11 @@ def _lms_rate_limit(request: Request):
     path = request.url.path
     if path in ("/api/lms/ext/agent/chat", "/api/hub/ext/agent/chat"):
         _rate_limit()
-    if path.endswith(("/me", "/accounts")):          # throttle account enumeration / existence probing
+    if path.endswith("/kpis/check"):
+        _rate_limit(5)
+    q, h = request.query_params, request.headers
+    signed_in = any(h.get(f"x-{a}-token") or request.cookies.get(f"{a}_session") for a in ("lms", "hub"))
+    if path.endswith("/accounts") or (path.endswith("/me") and ("user_id" in q or not signed_in)):    # throttle account probing, not a page's own session check
         ip = request.client.host if request.client else "?"
         dq, now = _probe[ip], time.time()
         while dq and now - dq[0] > _PROBE_WINDOW:
@@ -153,6 +182,17 @@ def home():
 @app.get("/lab", include_in_schema=False)
 def ui_index():
     return FileResponse(UI_FILE)
+
+
+@app.get("/assets/ast10-metrics.js", include_in_schema=False)
+def kpi_script():
+    return FileResponse(UI_FILE.parent / "ast10-metrics.js", media_type="text/javascript")
+
+
+@app.get("/api/security/kpis")
+def platform_kpis():
+    """Both apps together. Totals only, so no sign-in is needed; recent incidents are in each app's own KPIs."""
+    return {k: v for k, v in kpi_metrics.summary("all").items() if k != "incidents"}
 
 
 @app.get("/api/security/status")

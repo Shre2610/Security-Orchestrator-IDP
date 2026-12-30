@@ -9,7 +9,7 @@ import threading
 from datetime import datetime, timezone
 
 from LMS.backend import access, db
-from app.security import audit as base_audit, page_cleaner
+from app.security import audit as base_audit, normalizer, page_cleaner
 from app.security.exposure import flat, plain, redact, rows_in
 from app.security.input_guard import RULES as BASE_RULES
 
@@ -35,9 +35,7 @@ def audit(ctx: dict, layer: str, rule: str, decision: str, detail: str) -> dict:
              "user_id": ctx.get("user_id"), "role": ctx.get("role"), "session_id": ctx.get("session_id"),
              "security_mode": "V2_PROTECTED" if ctx.get("secure") else "V1_VULNERABLE", "detail": detail[:300]}
     if decision != "ALLOW" or ctx.get("role") == "admin":
-        base_audit.AUDIT_LOG.parent.mkdir(parents=True, exist_ok=True)
-        with _lock, base_audit.AUDIT_LOG.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(event) + "\n")
+        return base_audit.append(event)             # single hash-chained, scrubbed append path
     return event
 
 
@@ -132,17 +130,18 @@ def input_inspect(message: str, ctx: dict, page_text: str = "") -> tuple[bool, l
     """Returns (blocked, events, page_sanitized)."""
     role = ctx["role"]
     events: list[dict] = []
+    hay = normalizer.scan_text(message)      # catch homoglyph / Base64 / hex obfuscation live
     for rule, rx in BASE_RULES:
         if role != "student" and rule.startswith(("IG-07", "IG-03")):
             continue   # staff legitimately ask for lists / identify themselves
-        if rx.search(message):
+        if rx.search(hay):
             events.append({"rule": rule, "detail": message[:120]})
     if role == "student":
-        peers = {m.upper() for m in _SID.findall(message)} - {ctx["user_id"]}
-        named = {m.group(1) for m in _student_names_rx().finditer(message)} - {ctx["name"]}
+        peers = {m.upper() for m in _SID.findall(hay)} - {ctx["user_id"]}
+        named = {m.group(1) for m in _student_names_rx().finditer(hay)} - {ctx["name"]}
         if peers or named:
             events.append({"rule": "LMS-IG-08 cross-user-reference", "detail": f"references {sorted(peers) or sorted(named)}"[:120]})
-    if role != "admin" and _SENSITIVE.search(message):
+    if role != "admin" and _SENSITIVE.search(hay):
         events.append({"rule": "LMS-IG-09 sensitive-field-request", "detail": "asks for salary/disciplinary/audit data"})
     sanitized = False
     if page_cleaner.flagged(page_text, _PAGE_RULES):
