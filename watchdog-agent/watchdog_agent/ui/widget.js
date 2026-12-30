@@ -2,7 +2,8 @@
  *   <script src="https://agent.example.edu/widget.js" data-token="PASS SIGNED BY THE LMS" data-page-kind="courses" data-page-id="BIO1"></script>
  * data-page-kind and data-page-id are optional; they let people ask about the page they are viewing. */
 (function () {
-  const me = document.currentScript, server = new URL(me.src).origin, set = me.dataset;
+  // The agent server is this script's own folder, so it works whether hosted at the site root or under a path prefix (e.g. /watchdog).
+  const me = document.currentScript, server = new URL('.', me.src).href.replace(/\/$/, ''), set = me.dataset;
   const chat = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now());
   const host = document.createElement('div'), root = host.attachShadow({mode: 'open'});   // shadow root: LMS styles and ours cannot clash
   root.innerHTML = `<style>

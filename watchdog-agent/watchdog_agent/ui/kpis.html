@@ -47,9 +47,9 @@ function draw(d) {
   $('out').innerHTML = h;
 }
 async function load() {
-  try { const d = await api('/api/kpis'); draw(d); if (d.progress.running) setTimeout(load, 2000); }
+  try { const d = await api('api/kpis'); draw(d); if (d.progress.running) setTimeout(load, 2000); }
   catch (e) { $('sub').textContent = ''; $('out').innerHTML = `<h2>The KPIs cannot be shown</h2><p>${esc(e.message)}</p><p class="mut">Open this page as <code>/kpis#PASS</code>. An administrator can make a pass with <code>python -m watchdog_agent token USER_ID</code>.</p>`; }
 }
-$('run').onclick = async () => { $('run').disabled = true; try { await api('/api/self-test', 'POST'); } catch (e) { $('note').textContent = e.message; } load(); };
+$('run').onclick = async () => { $('run').disabled = true; try { await api('api/self-test', 'POST'); } catch (e) { $('note').textContent = e.message; } load(); };
 load();
 </script></body></html>
