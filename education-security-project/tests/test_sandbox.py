@@ -153,6 +153,17 @@ def test_unknown_assignment_is_404_and_empty_code_is_400():
     assert u.post("/assignments/cs301-two-sum/submit-code", {"code": "   "}).status_code == 400
 
 
+def test_code_submission_is_off_on_vercel(monkeypatch):
+    from app import config
+    from LMS.backend import autograder
+    monkeypatch.setattr(config, "ON_VERCEL", True)
+    monkeypatch.setattr(autograder, "_engine", lambda: pytest.fail("submitted code reached the sandbox"))
+    u = User("lms")
+    r = u.post("/assignments/cs301-two-sum/submit-code", {"code": "def two_sum(n, t):\n    return [0, 1]\n"})
+    assert r.status_code == 403 and "turned off" in r.json()["detail"]
+    assert all(a["submissions_open"] is False for a in u.get("/assignments").json())
+
+
 def test_submit_code_requires_a_session():
     from fastapi.testclient import TestClient
     from app.interface import api

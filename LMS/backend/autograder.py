@@ -5,11 +5,14 @@ assignment's unit tests inside the tiered ephemeral CodeSandbox (app.security.sa
 interpreter. Access is the LMS's own RBAC: a student may submit only for a course they are enrolled in;
 teachers may test/grade their own courses; admins anywhere. Every block, timeout or violation is written to
 the security audit log and recorded as a Sandbox / App Control KPI (schema ast10/2)."""
+from app import config
 from app.security import audit, kpi_metrics
 from app.security.sandbox import CodeSandbox
 from LMS.backend import db
 
 # Built-in coding assignments, each tied to a real course. `tests` are trusted assignment-author call specs.
+CLOSED = "Code submission is turned off on this server until submissions can run in a stronger sandbox."
+
 ASSIGNMENTS = {
     "cs301-two-sum": {
         "title": "Two Sum (return indices)", "course": "CS301",
@@ -56,7 +59,7 @@ def _engine() -> CodeSandbox:
 def list_assignments(ctx: dict) -> list[dict]:
     """Assignments visible to this caller (enrolled courses for a student; taught courses for a teacher; all for admin)."""
     return [{"id": aid, "title": a["title"], "course": a["course"], "prompt": a["prompt"], "starter": a["starter"],
-             "can_submit": _may(ctx, a)}
+             "can_submit": _may(ctx, a), "submissions_open": config.code_submission_enabled()}
             for aid, a in ASSIGNMENTS.items()]
 
 
@@ -98,6 +101,8 @@ def _clip(text: str, n: int = 4000) -> str:
 
 def grade(ctx: dict, assignment_id: str, code: str) -> dict:
     """Grade one submission. Raises PermissionError (403) / LookupError (404) for the router to map."""
+    if not config.code_submission_enabled():        # checked here, on the server, before any code is parsed or run
+        raise PermissionError(CLOSED)
     assignment = _authorize(ctx, assignment_id)
     if not isinstance(code, str) or not code.strip():
         raise ValueError("No code was submitted.")

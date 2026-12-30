@@ -324,9 +324,10 @@ const VIEWS = {
       'Sandbox escape': 'import os\nwhile True:\n    os.fork()\n',
       'Infinite loop': 'while True:\n    pass\n',
       'Dunder escape': 'x = ().__class__.__bases__[0].__subclasses__()\n'};
-    const submittable = data.filter(a => a.can_submit);
+    const submittable = data.filter(a => a.can_submit), closed = data.some(a => a.submissions_open === false);
     v.innerHTML = `<h2>Code Autograder</h2>
       <div class="mut" style="margin-bottom:10px">Submissions run inside the tiered ephemeral sandbox (Stage A static AST pre-filter, then Stage B OS-level isolation). Code is never executed on the host interpreter; the sandbox has no outbound network and no host environment variables.</div>
+      ${closed ? '<div class="err">Code submission is turned off on this server until submissions can run in a stronger sandbox. You can still read the assignments.</div>' : ''}
       ${submittable.length ? '' : '<div class="err">You have no assignments to submit for. A student submits only for enrolled courses; a teacher for their own courses.</div>'}
       <div class="row" style="margin-bottom:8px"><select id="agSel">${data.map(a => `<option value="${esc(a.id)}" ${a.can_submit ? '' : 'disabled'}>${esc(a.title)} — ${esc(a.course)}${a.can_submit ? '' : ' (no access)'}</option>`).join('')}</select></div>
       <div id="agPrompt" class="mut" style="margin-bottom:8px"></div>
@@ -334,7 +335,7 @@ const VIEWS = {
       <div class="row" style="flex-wrap:wrap;gap:6px;margin:8px 0"><span class="mut">Load sample:</span>
         <button data-samp="solution">Valid solution</button>
         ${Object.keys(POLICY).map(k => `<button data-samp="pol:${esc(k)}">${esc(k)}</button>`).join('')}</div>
-      <div class="row" style="gap:8px"><button id="agRun">Run in sandbox</button><button id="agReset">Reset to starter</button></div>
+      <div class="row" style="gap:8px"><button id="agRun" ${closed ? 'disabled' : ''}>Run in sandbox</button><button id="agReset">Reset to starter</button></div>
       <div id="agOut" style="margin-top:12px"></div>`;
     const sel = $('agSel'), code = $('agCode'), prompt = $('agPrompt'), out = $('agOut');
     const load = id => { const a = byId[id]; if (!a) return; prompt.textContent = a.prompt; code.value = a.starter; };
